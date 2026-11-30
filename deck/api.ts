@@ -209,6 +209,8 @@ export interface AnswerProposal {
   reason?: string
   final?: string
   hunks?: number[]
+  /** The version of the proposal on screen (`proposalRevision`): the answer is refused when it was revised since. */
+  seen?: string
 }
 
 export interface HistoryEntry {

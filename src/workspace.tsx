@@ -377,7 +377,7 @@ export function Workspace({
     void readProposals()
   }, [readProposals, watched, reread])
   const walk = useProposalWalk(proposals)
-  const answerProposal = async (id: string, answer: { decision: 'accept' | 'decline'; reason?: string; final?: string; hunks?: number[] }) => {
+  const answerProposal = async (id: string, answer: { decision: 'accept' | 'decline'; reason?: string; final?: string; hunks?: number[]; seen?: string }) => {
     setAnswering(id)
     try {
       const settled = await decks.answerProposal({ project, id, ...answer })
@@ -533,7 +533,7 @@ export function Workspace({
               busy={answering === one.id}
               said={proposalSaid[one.id] ?? null}
               onAccept={(take) => void answerProposal(one.id, { decision: 'accept', ...take })}
-              onDecline={(reason) => void answerProposal(one.id, { decision: 'decline', reason })}
+              onDecline={(reason, seen) => void answerProposal(one.id, { decision: 'decline', reason, seen })}
             />
           ))}
         </section>
