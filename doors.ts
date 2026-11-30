@@ -17,7 +17,7 @@ import {
   slideRanges,
   type Slide,
 } from './deck/format.ts'
-import { answerProposalTool, decideProposal, openProposals, proposalTools, settledProposals, shown } from 'kehikot-module-protocol/proposals'
+import { answerProposalTool, decideProposal, decisionOf, openProposals, proposalTools, settledProposals, shown } from 'kehikot-module-protocol/proposals'
 
 import { placeToken, rememberFiler } from './digest.ts'
 import { PROPOSALS, SITE } from './proposals.ts'
@@ -458,7 +458,7 @@ async function callResolved(name: string, args: Record<string, unknown>, place: 
   if (!at.ok) throw new Error(at.why)
   /* Only the tools that read a project's files need to know where its document is kept. */
   const documents = READS_DOCUMENTS.has(name) ? await documentsOf(at.path) : null
-  const proposed = await answerProposalTool(SITE, PROPOSALS, name, { ...args, project: at.path })
+  const proposed = await answerProposalTool(SITE, PROPOSALS, name, { ...args, project: at.path }, { place })
   /* Whose it is, so the session hears once what became of its proposals (`digest.ts`). */
   if (proposed && name === 'propose_change') rememberFiler(proposed, place)
   const text = proposed ?? call(name, { ...args, project: at.path }, documents)
@@ -817,17 +817,10 @@ export async function answer(
   }
   if (path === PATHS.proposal && method === 'POST') {
     const id = field(body, 'id')
-    const decision = field(body, 'decision')
-    if (decision !== 'accept' && decision !== 'decline') return bad('A proposal is accepted or declined, and this said neither.')
-    const hunks = Array.isArray(body?.hunks) ? (body!.hunks as unknown[]).filter((one): one is number => typeof one === 'number') : undefined
-    const answered = decideProposal(
-      SITE,
-      project,
-      id,
-      decision === 'accept'
-        ? { kind: 'accept', ...(typeof body?.final === 'string' ? { final: body.final } : {}), ...(hunks ? { hunks } : {}) }
-        : { kind: 'decline', reason: field(body, 'reason') },
-    )
+    /* The whole answer, the version of the proposal the person saw with it (protocol 2.115.0): refused when it was revised since. */
+    const decision = decisionOf(body)
+    if (!decision) return bad('A proposal is accepted or declined, and this said neither.')
+    const answered = decideProposal(SITE, project, id, decision)
     if (!answered.ok) return { status: answered.stale ? 409 : 400, body: { ok: false, error: answered.why, stale: answered.stale } }
     return ok({ proposal: answered.proposal })
   }

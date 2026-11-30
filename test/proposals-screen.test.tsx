@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
-import { file } from 'kehikot-module-protocol/proposals'
+import { file, proposalRevision } from 'kehikot-module-protocol/proposals'
 
 import { DECK, draw, fakeDecks, footItem, pressFooter } from './fakes.tsx'
 
@@ -26,7 +26,7 @@ describe('proposed changes on the screen', () => {
     await waitFor(() => expect(footItem<'text'>('proposals')?.text).toBe('Proposal 1 of 1'))
     fireEvent.click(within(panel).getByRole('button', { name: 'Accept' }))
     await waitFor(() => expect(fake.of('answerProposal')).toHaveLength(1))
-    expect(fake.of('answerProposal')[0]?.args[0]).toMatchObject({ id: one.id, decision: 'accept' })
+    expect(fake.of('answerProposal')[0]?.args[0]).toMatchObject({ id: one.id, decision: 'accept', seen: proposalRevision(one) })
     await waitFor(() => expect(screen.queryByRole('region', { name: 'proposed changes' })).toBeNull())
     await waitFor(() => expect(footItem('proposals')).toBeUndefined())
   })
@@ -40,6 +40,6 @@ describe('proposed changes on the screen', () => {
     fireEvent.change(within(panel).getByRole('textbox', { name: 'Why (the agent reads this)' }), { target: { value: 'Too wordy.' } })
     fireEvent.click(within(panel).getByRole('button', { name: 'Decline' }))
     await waitFor(() => expect(fake.of('answerProposal')).toHaveLength(1))
-    expect(fake.of('answerProposal')[0]?.args[0]).toMatchObject({ id: one.id, decision: 'decline', reason: 'Too wordy.' })
+    expect(fake.of('answerProposal')[0]?.args[0]).toMatchObject({ id: one.id, decision: 'decline', reason: 'Too wordy.', seen: proposalRevision(one) })
   })
 })
