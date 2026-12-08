@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 
 import { Screen } from '../src/app.tsx'
-import { deckAt, homeOf, placeKey } from '../src/lib/places.ts'
+import { deckAt, homeOf, migrated, placeKey, withoutOld } from '../src/lib/places.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { FakeEditor, fakeDecks, host, openDeck, pause, press } from './fakes.tsx'
 
@@ -39,6 +39,37 @@ describe('a place', () => {
   test('a kept deck that is gone is not shown', () => {
     expect(deckAt([deck('x', 'a')], { epic: 'a', parts: [] }, { a: 'gone' })).toBe('x')
     expect(deckAt([deck('x', 'b')], { epic: 'a', parts: [] }, { a: 'gone' })).toBeNull()
+  })
+})
+
+describe('a space that moves in the tree', () => {
+  const at = (epic: string, ...ids: string[]) => ({ epic, parts: [], space: { path: ids.map((id) => ({ id })) } })
+  const list = [deck('x', 'a'), deck('y', 'b'), deck('z', 'a')]
+
+  test('keeps its deck under its own id when it moves to another parent or to the top', () => {
+    const before = at('a', 'a', 'p', 'q')
+    const kept = { [placeKey(before)]: 'z' }
+    expect(placeKey(before)).toBe('q')
+    expect(deckAt(list, at('b', 'b', 'q'), kept)).toBe('z')
+    expect(deckAt(list, at('q', 'q'), kept)).toBe('z')
+  })
+
+  test('a moved top-level space keeps its deck, and the epic is the one the host says', () => {
+    const kept = { [placeKey(at('a', 'a'))]: 'z' }
+    expect(deckAt(list, at('b', 'b', 'a'), kept)).toBe('z')
+    expect(homeOf(at('b', 'b', 'a', 'c')).epic).toBe('b')
+  })
+
+  test('a deck kept under the old path key is found, and the old key goes only once the new one holds it', () => {
+    const place = at('a', 'a', 'p')
+    const old = { 'a.p': 'z', other: 'y' }
+    expect(deckAt(list, place, old)).toBe('z')
+    const next = migrated(old, place)
+    expect(next).toEqual({ 'a.p': 'z', other: 'y', p: 'z' })
+    expect(withoutOld(old, place)).toBe(old)
+    expect(withoutOld(next, place)).toEqual({ p: 'z', other: 'y' })
+    // an old key from before the space moved is found by the space's own id
+    expect(migrated({ 'a.p': 'z' }, at('b', 'b', 'p'))).toEqual({ 'a.p': 'z', p: 'z' })
   })
 })
 

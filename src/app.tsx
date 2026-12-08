@@ -13,7 +13,7 @@ import { headerOf, type Work } from '@/header'
 import { HeaderMenu } from '@/header-menu'
 import { HistoryDialog } from '@/history'
 import { OpenAddressContext, openerOf } from '@/lib/links'
-import { deckAt, homeOf, isKept, placeKey, type Kept, type Place } from '@/lib/places'
+import { deckAt, homeOf, isKept, migrated, placeKey, withoutOld, type Kept, type Place } from '@/lib/places'
 import { PictureProject } from '@/slides/markdown'
 import { decks as realDecks, type Decks } from '@/wire/decks'
 import { useKeeps, useKehikot, type Host, type Press } from '@/wire/use-kehikot'
@@ -120,13 +120,21 @@ export function Screen({
   /* The deck this place shows, worked out from what is on disk and what the place kept, so arriving
      somewhere is the same render as the place changing: nothing of the place before is ever drawn.
      A place with no deck has none open, and says so. */
-  const keptHere = useMemo(() => chosen ?? (legacy ? { [key]: legacy } : {}), [chosen, legacy, key])
+  const keptHere = useMemo(() => migrated(chosen ?? (legacy ? { [key]: legacy } : {}), place), [chosen, legacy, key, place])
   const open: string | null = list && !(failed && !list.length) ? deckAt(list, place, keptHere) : null
   const setOpen = useCallback((slug: string) => setChosen((was) => ({ ...(was ?? {}), [key]: slug })), [setChosen, key])
   /* What was worked out is kept, so a deck made first or removed elsewhere does not move the one on screen. */
   useEffect(() => {
     if (open && keptHere[key] !== open) setOpen(open)
   }, [open, keptHere, key, setOpen])
+
+  /* A deck kept under the old spelling of this place (its path) is written under the place's own id first;
+     only when that is read back from what is kept is the old key dropped. */
+  useEffect(() => {
+    if (!chosen) return
+    if (!chosen[key] && keptHere[key]) setChosen(keptHere)
+    else if (withoutOld(chosen, place) !== chosen) setChosen(withoutOld(chosen, place))
+  }, [chosen, keptHere, key, place, setChosen])
 
   const create = async (title: string) => {
     if (!project) return false
