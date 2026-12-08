@@ -89,14 +89,17 @@ export function withoutOld(kept: Kept, place: Place): Kept {
 }
 
 /**
- * The epic a place's decks are tagged with (a deck's `epic` is the top-level space, from `context.epic`, not read off the path), and whether the
- * place shares that epic's decks. A top-level space and its direct children, the parts, do: a part is
- * a way of narrowing the epic's deck to its slides, not a place with a deck of its own. A space nested
- * deeper has only what was opened or made there.
+ * Whose decks a place shows, the same at every depth and decided from the tree, not from how deep a
+ * space sits: a space's decks are tagged with its own id (`own`, what a deck made here is tagged with),
+ * and the space and its direct sub-spaces share them. So a place shows the decks tagged with its own id
+ * and with its parent's. A space that moves shares with whatever its parent is now; its children follow
+ * it. A top-level space has no parent and its tag is the epic, so decks tagged before are found.
  */
-export function homeOf(place: Place): { epic: string | null; shares: boolean } {
+export function homeOf(place: Place): { epic: string | null; parent: string | null; tags: string[] } {
   const { ids } = spaceOf(place)
-  return { epic: place.epic ?? ids[0] ?? null, shares: ids.length <= 2 }
+  const own = ids[ids.length - 1] ?? null
+  const parent = ids.length > 1 ? ids[ids.length - 2]! : null
+  return { epic: own, parent, tags: [own, parent].filter((one): one is string => one !== null) }
 }
 
 /** What is kept: the slug of the deck each place last had open. */
@@ -111,12 +114,11 @@ const byTitle = (a: DeckSummary, b: DeckSummary) => a.title.localeCompare(b.titl
 
 /**
  * The deck to show at a place, or null: the empty place. The one this place kept, while it still
- * exists; else, where the place shares its epic's decks, the first of them; else none.
+ * exists; else, the first of the decks it shares (its own and its parent's); else none.
  */
 export function deckAt(list: readonly DeckSummary[], place: Place, kept: Kept): string | null {
   const own = migrated(kept, place)[placeKey(place)]
   if (own && list.some((one) => one.slug === own)) return own
-  const home = homeOf(place)
-  if (!home.shares) return null
-  return [...list].filter((one) => (one.epic ?? null) === home.epic).sort(byTitle)[0]?.slug ?? null
+  const { tags } = homeOf(place)
+  return [...list].filter((one) => one.epic != null && tags.includes(one.epic)).sort(byTitle)[0]?.slug ?? null
 }

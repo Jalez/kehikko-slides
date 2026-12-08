@@ -115,7 +115,7 @@ export function Screen({
     })
   }, [project, decks, refresh])
 
-  const ordered = useMemo(() => byEpic(list ?? [], homeOf(place).epic), [list, place])
+  const ordered = useMemo(() => byEpic(list ?? [], homeOf(place).tags), [list, place])
 
   /* The deck this place shows, worked out from what is on disk and what the place kept, so arriving
      somewhere is the same render as the place changing: nothing of the place before is ever drawn.
@@ -139,7 +139,7 @@ export function Screen({
   const create = async (title: string) => {
     if (!project) return false
     try {
-      const slug = await decks.create(project, title, host.epic)
+      const slug = await decks.create(project, title, homeOf(place).epic)
       await refresh()
       setOpen(slug)
       return true
@@ -339,9 +339,9 @@ export function Screen({
 }
 
 /** The open epic's decks first, then the rest, each group by title. */
-export function byEpic(list: DeckSummary[], epic: string | null): DeckSummary[] {
+export function byEpic(list: DeckSummary[], tags: readonly string[]): DeckSummary[] {
   const byTitle = (a: DeckSummary, b: DeckSummary) => a.title.localeCompare(b.title)
-  const ours = (one: DeckSummary) => epic !== null && one.epic === epic
+  const ours = (one: DeckSummary) => one.epic != null && tags.includes(one.epic)
   return [...list.filter(ours).sort(byTitle), ...list.filter((one) => !ours(one)).sort(byTitle)]
 }
 

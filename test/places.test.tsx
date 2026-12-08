@@ -25,7 +25,7 @@ describe('a place', () => {
     expect(placeKey(said('a', 'b', 'c'))).not.toBe(placeKey(said('a', 'b')))
   })
 
-  test('a top-level space and its parts share the epic’s decks; a deeper one has only its own', () => {
+  test('a space and its direct sub-spaces share its decks; a grandchild does not', () => {
     const at = (...ids: string[]) => ({ epic: ids[0] ?? null, parts: [], space: { path: ids.map((id) => ({ id })) } })
     const list = [deck('x', 'a'), deck('y', 'b')]
     expect(deckAt(list, at('a'), {})).toBe('x')
@@ -33,7 +33,7 @@ describe('a place', () => {
     expect(deckAt(list, at('a', 'p', 'q'), {})).toBeNull()
     expect(deckAt(list, at('a', 'p', 'q'), { [placeKey(at('a', 'p', 'q'))]: 'y' })).toBe('y')
     expect(deckAt(list, at('c'), {})).toBeNull()
-    expect(homeOf(at('a', 'p')).epic).toBe('a')
+    expect(homeOf(at('a', 'p')).tags).toEqual(['p', 'a'])
   })
 
   test('a kept deck that is gone is not shown', () => {
@@ -54,10 +54,28 @@ describe('a space that moves in the tree', () => {
     expect(deckAt(list, at('q', 'q'), kept)).toBe('z')
   })
 
-  test('a moved top-level space keeps its deck, and the epic is the one the host says', () => {
+  test('a moved top-level space keeps its deck', () => {
     const kept = { [placeKey(at('a', 'a'))]: 'z' }
     expect(deckAt(list, at('b', 'b', 'a'), kept)).toBe('z')
-    expect(homeOf(at('b', 'b', 'a', 'c')).epic).toBe('b')
+    expect(homeOf(at('b', 'b', 'a', 'c')).tags).toEqual(['c', 'a'])
+  })
+
+  test('a space shares with its parent and children at any depth, not by how deep it sits', () => {
+    const l = [deck('top', 'a'), deck('mid', 'p'), deck('deep', 'q'), deck('far', 'r')]
+    expect(deckAt(l, at('a', 'a'), {})).toBe('top')
+    expect(deckAt(l, at('a', 'a', 'p'), {})).toBe('mid') // own deck first by title
+    expect(deckAt([deck('top', 'a')], at('a', 'a', 'p'), {})).toBe('top')
+    expect(deckAt([deck('mid', 'p')], at('a', 'a', 'p', 'q', 'r'), {})).toBeNull()
+    expect(deckAt([deck('deep', 'q')], at('a', 'a', 'p', 'q', 'r'), {})).toBe('deep')
+    expect(homeOf(at('a', 'a', 'p', 'q', 'r')).tags).toEqual(['r', 'q'])
+  })
+
+  test('a moved space shares with its new parent and its children follow', () => {
+    const l = [deck('b-deck', 'b'), deck('a-deck', 'a'), deck('p-deck', 'p')]
+    expect(deckAt([l[0]!, l[1]!], at('b', 'b', 'a'), {})).toBe('a-deck')
+    expect(deckAt([l[0]!], at('b', 'b', 'a'), {})).toBe('b-deck')
+    expect(deckAt([l[1]!], at('b', 'b', 'a', 'p'), {})).toBe('a-deck')
+    expect(deckAt([l[2]!], at('b', 'b', 'a', 'p', 'c'), {})).toBe('p-deck')
   })
 
   test('a deck kept under the old path key is found, and the old key goes only once the new one holds it', () => {
