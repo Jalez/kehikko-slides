@@ -5,6 +5,8 @@ import { join } from 'node:path'
 
 import { documentsFolder } from 'kehikot-module-protocol'
 
+import { documentsModule } from '../host-ask.ts'
+
 import { parseDeck } from '../deck/format.ts'
 import {
   citedSlice,
@@ -239,7 +241,8 @@ describe('a picture a slide names', () => {
   test("the project's one document on the tree: a figure of any space's section, Root, depth 1 and depth 3, and the flat one before", () => {
     const root = made('pictures-one-paper')
     /* As the paper module declares its one document: Root's frame, a section per space. */
-    const docs = documentsFolder({ root: '{space}' })
+    const descriptor = { root: '{space}', main: 'modules/paper/frame.tex' }
+    const docs = { folder: documentsFolder(descriptor), module: documentsModule(descriptor) }
     const figures = [
       '.kehikot/modules/paper/figures/root.pdf',
       '.kehikot/spaces/a/modules/paper/figures/one.pdf',
@@ -254,6 +257,13 @@ describe('a picture a slide names', () => {
     mkdirSync(join(root, '.kehikot/spaces/a/modules/paper/.cache'), { recursive: true })
     writeFileSync(join(root, '.kehikot/spaces/a/modules/paper/.cache/kept.png'), PNG)
     expect(pictureBytes(root, '.kehikot/spaces/a/modules/paper/.cache/kept.png', docs)).toBeNull()
+    /* Another module's picture is not the provider's, in any space or at Root, and never was. */
+    const others = ['.kehikot/modules/notes/pasted.png', '.kehikot/spaces/a/modules/notes/pasted.png', '.kehikot/spaces/a/spaces/b/spaces/c/modules/notes/pasted.png', '.kehikot/notes/pasted.png']
+    for (const path of others) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), PNG)
+      expect([path, pictureBytes(root, path, docs)]).toEqual([path, null])
+    }
   })
 
   test('what is not a picture is not served, by its name or by its bytes', () => {

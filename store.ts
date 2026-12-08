@@ -13,6 +13,7 @@ import {
 import { isAbsolute, join, relative } from 'node:path'
 
 import {
+  KEHIKOT_DIR,
   TREE_MODULES,
   flatten,
   kehikotDir,
@@ -26,6 +27,7 @@ import {
   rooted,
   spaceIdsOf,
   spaceOfHeld,
+  spaceOfKehikotPath,
   within,
   type CitationView,
   type Nested,
@@ -405,7 +407,7 @@ const MAX_CITED_BYTES = 5_000_000
  * - anything resolving outside the project, through a link at any segment;
  * - what is missing, not a file, or over {@link MAX_CITED_BYTES}.
  */
-export function citedText(root: string, path: string, documents: string | null = null): string | null {
+export function citedText(root: string, path: string, documents: DocumentsWhere = null): string | null {
   if (!path || path.length > 1000 || path.includes('\0') || isAbsolute(path)) return null
   const written = path.replace(/\\/g, '/').replace(/^(\.\/)+/, '')
   if (hidden(written.split('/'), documents)) return null
@@ -460,13 +462,31 @@ const PICTURES: Record<string, { type: string; looks: (bytes: Uint8Array) => boo
  * documents and their figures (`documentsFolder` of its `document.proposals` descriptor). It is what a
  * slide cites and shows. None given, no exception.
  */
-function hidden(segments: string[], documents: string | null): boolean {
-  const open = documents ? documents.replace(/\\/g, '/').split('/').filter((one) => one && one !== '.') : []
+function hidden(segments: string[], documents: DocumentsWhere): boolean {
+  const where = typeof documents === 'string' ? { folder: documents, module: null } : documents
+  const open = where ? where.folder.replace(/\\/g, '/').split('/').filter((one) => one && one !== '.') : []
   /* A folder that says `..` anywhere is no exception at all. */
-  const usable = open.length > 0 && !open.includes('..')
-  const rest = usable && open.every((name, i) => segments[i] === name) ? segments.slice(open.length) : segments
+  const usable = open.length > 0 && !open.includes('..') && open.every((name, i) => segments[i] === name)
+  /* On the tree the provider's folder is `.kehikot` itself: only its own module folder is the exception, in every space
+     at any depth (`spaceOfKehikotPath`), and its flat folder from before the tree — never another module's. */
+  const theirs = !where?.module || providersFile(segments, where.module)
+  const rest = usable && theirs ? segments.slice(open.length) : segments
   return rest.some((one) => one.startsWith('.'))
 }
+
+/** Whether a project-relative path is in the document provider's own module folder: any space's, Root's, or its flat one. */
+function providersFile(segments: string[], module: string): boolean {
+  if (segments[0] !== KEHIKOT_DIR) return false
+  if (segments[1] === module) return true
+  return spaceOfKehikotPath(segments.join('/'))?.module === module
+}
+
+/**
+ * Where the project's document provider keeps its files, as a slide may read and show them: the folder relative to the
+ * project (`documentsFolder` of its descriptor), and — when that folder is `.kehikot` itself, the tree's one document —
+ * the provider's module folder name, which narrows it to `<space>/modules/<it>/` at any depth. A bare string is a folder.
+ */
+export type DocumentsWhere = string | { folder: string; module?: string | null } | null
 
 /** What rides with every picture. `style-src` lets an SVG's own `<style>` colour it; nothing in it can load or run. */
 export const PICTURE_HEADERS: Record<string, string> = {
@@ -492,7 +512,7 @@ export const PICTURE_HEADERS: Record<string, string> = {
  * - what is not a picture by its extension, or whose bytes are not that type;
  * - what is missing, not a file, empty, or over {@link MAX_PICTURE_BYTES}.
  */
-export function pictureBytes(project: string | null | undefined, path: string, documents: string | null = null): { bytes: Uint8Array; type: string } | null {
+export function pictureBytes(project: string | null | undefined, path: string, documents: DocumentsWhere = null): { bytes: Uint8Array; type: string } | null {
   const slides = slidesDir(project, false)
   if (!slides.ok || !existsSync(slides.value.dir)) return null
   const root = slides.value.root
@@ -524,7 +544,7 @@ export const MAX_CITED_SLICE = 4000
  * passage is cited into, so no other directory is read through this door. The
  * file itself is confined as {@link citedText} says.
  */
-export function citedSlice(project: string | null | undefined, path: string, from: number, to: number, documents: string | null = null): Result<string> {
+export function citedSlice(project: string | null | undefined, path: string, from: number, to: number, documents: DocumentsWhere = null): Result<string> {
   const slides = slidesDir(project, false)
   if (!slides.ok) return slides
   if (!existsSync(slides.value.dir)) return { ok: false, status: 404, error: 'This project has no decks, so there is nothing to cite into.' }
@@ -539,7 +559,7 @@ export function citedSlice(project: string | null | undefined, path: string, fro
 }
 
 /** Every slide's sources, each looked for in its file. Indexed like the slides. */
-export function citations(project: string | null | undefined, slug: string, documents: string | null = null): Result<CitationView[][]> {
+export function citations(project: string | null | undefined, slug: string, documents: DocumentsWhere = null): Result<CitationView[][]> {
   const root = projectRoot(project)
   if (!root.ok) return root
   const deck = readDeck(root.value, slug)

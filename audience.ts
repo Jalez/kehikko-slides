@@ -318,7 +318,7 @@ export function audienceDoor(options: AudienceDoorOptions): Before {
 
     if (what === 'asset') {
       const path = url.searchParams.get('path') ?? ''
-      const documents = (await documentsOf(session.project))?.folder ?? null
+      const documents = (await documentsOf(session.project)) ?? null
       const picture = pictureBytes(session.project, path, documents)
       if (!picture) return new Response('There is no such picture.\n', { status: 404, headers: TEXT })
       return new Response(picture.bytes as BodyInit, { status: 200, headers: { ...PICTURE_HEADERS, ...FENCE, 'cache-control': 'private, max-age=60', 'content-type': picture.type } })

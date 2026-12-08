@@ -430,7 +430,7 @@ function citationLine(one: CitationView): string {
 function readDeckText(project: string, slug: string, documents: Documents | null): string {
   const deck = must(readDeck(project, slug), 'read_deck')
   const parsed = parseDeck(deck.text, slug)
-  const cited = citations(project, slug, documents?.folder ?? null)
+  const cited = citations(project, slug, documents ?? null)
   const found = cited.ok ? cited.value : []
   const lines = parsed.slides.flatMap((slide, i) => {
     const parts = [`${i}. ${slide.layout}`, slideHeadline(slide) || '(empty)']
@@ -599,7 +599,7 @@ function call(name: string, args: Record<string, unknown>, documents: Documents 
     const index = indexOf(args, slideRanges(text.replace(/\r\n/g, '\n')).length, slug)
     const path = sectionPath(project, str(args.path, 1000), documents)
     const quote = typeof args.quote === 'string' ? args.quote : ''
-    const file = citedText(root, path, documents?.folder ?? null)
+    const file = citedText(root, path, documents ?? null)
     if (file === null) throw new Error(`"${path}" is not a readable file inside this project. Give the path relative to the project, as ${sectionsSay(documents)} gives it. Nothing was written.`)
     const found = resolveSource({ label: '', path, quote }, file)
     if (found.status === 'adrift') {
@@ -791,7 +791,7 @@ export async function answer(
     const refused = refuseTicket(query.get('ticket') ?? ticket, TICKET, 'That picture was not asked for by this app’s own page.')
     if (refused) return refused
     const where = await projectAt(query.get('project'))
-    const picture = where.ok ? pictureBytes(where.path, query.get('path') ?? '', (await documentsOf(where.path))?.folder ?? null) : null
+    const picture = where.ok ? pictureBytes(where.path, query.get('path') ?? '', (await documentsOf(where.path)) ?? null) : null
     if (!picture) return bad('There is no such picture in this project.', 404)
     return { status: 200, body: null, raw: picture, headers: PICTURE_HEADERS }
   }
@@ -875,7 +875,7 @@ export async function answer(
   }
 
   if (path === PATHS.citations && method === 'GET') {
-    const found = citations(project, slug, (await documentsOf(project))?.folder ?? null)
+    const found = citations(project, slug, (await documentsOf(project)) ?? null)
     /* The files found are the ones watched while a page follows this deck (`live.ts`, `citing`). */
     const root = found.ok ? projectRoot(project) : null
     if (found.ok && root?.ok) citing(root.value, slug, found.value.flat().map((one) => one.path))
@@ -883,7 +883,7 @@ export async function answer(
   }
   if (path === PATHS.source && method === 'GET') {
     const number = (name: string) => Number(query.get(name) ?? NaN)
-    return done(citedSlice(project, query.get('path') ?? '', number('from'), number('to'), (await documentsOf(project))?.folder ?? null), (text) => ({ text }))
+    return done(citedSlice(project, query.get('path') ?? '', number('from'), number('to'), (await documentsOf(project)) ?? null), (text) => ({ text }))
   }
 
   if (path === PATHS.present && method === 'POST') {
