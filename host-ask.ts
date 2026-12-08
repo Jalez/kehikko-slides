@@ -1,7 +1,8 @@
 import { DOCUMENT_PROPOSALS, documentsFolder } from 'kehikot-module-protocol'
-import { findService, resolveDoorProject, type DoorProject } from 'kehikot-module-protocol/serve'
+import { askHost, findService, projectOnTree, resolveDoorProject, type DoorProject } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
+import { holdTree, type TreeAt } from './store.ts'
 
 /**
  * Which project is this folder? Asked of the host, in this server, wherever a folder a caller named
@@ -64,4 +65,30 @@ export function documentsOf(project: string): Promise<Documents | null> {
 export function setDocuments(find: FindDocuments | null): void {
   finder = find ?? findDocuments
   kept.clear()
+}
+
+/**
+ * The project's tree of spaces, asked of the host (`spaces.tree`) once the host has moved the project to the tree
+ * (`projectOnTree`), and held for the store (`holdTree`): which space keeps which deck. Asked by every door that works
+ * on a project (`projectAt` in `doors.ts`). A host that does not answer leaves what it said last; before the project is
+ * on the tree nothing is asked. Never throws.
+ */
+export type AskTree = (project: string) => Promise<TreeAt | null>
+
+const askTree: AskTree = async (project) => {
+  const asked = await askHost('spaces.tree', {}, { module: ID, project })
+  return asked.ok ? { tree: asked.data.tree, holds: asked.data.holds ?? [] } : null
+}
+
+let treeAsker: AskTree = askTree
+
+export async function holdTreeOf(project: string): Promise<void> {
+  if (!projectOnTree(project)) return
+  const at = await treeAsker(project).catch(() => null)
+  if (at) holdTree(project, at)
+}
+
+/** For the tests: what the host says the tree is, stubbed. `null` puts the real question back. */
+export function setTreeAsk(ask: AskTree | null): void {
+  treeAsker = ask ?? askTree
 }

@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { within } from 'kehikot-module-protocol'
 import { events, publish, watching as following } from 'kehikot-module-protocol/serve'
 
 import { SLUG, type DeckChange, type PointerState, type PresentState } from './deck/api.ts'
-import { keyOf, slidesDir, versionOf, type Result } from './store.ts'
+import { deckFiles, keyOf, versionOf, watchedOf, type Result } from './store.ts'
 
 /**
  * What is pushed to pages: a deck file changed (by any path — this module's
@@ -26,10 +26,14 @@ export const SETTLE_MS = 100
 const LOOK_FOR_FOLDER_MS = 2000
 
 interface Group {
-  /** The project's key (`keyOf`) the group is kept under, and the folder and slides folder it is looking at now. */
+  /**
+   * The project's key (`keyOf`) the group is kept under, the folder, and what it watches there now (`watchedOf`): the
+   * slides folder, or, on the tree of spaces, the whole `.kehikot` with `under` the part of a path that is news.
+   */
   key: string
   root: string
   dir: string
+  under: string | null
   listeners: Set<Listener<DeckChange>>
   /** Last version seen of each deck, so an event is sent only for a real change. */
   known: Map<string, string>
@@ -42,14 +46,12 @@ interface Group {
    pointed at where it is now (`lookAt`) the next time anything says where that is. */
 const groups = new Map<string, Group>()
 
-function versions(dir: string): Map<string, string> {
+/** Every deck of the project at its version now, whichever space keeps it (`deckFiles`). */
+function versions(root: string): Map<string, string> {
   const found = new Map<string, string>()
-  if (!existsSync(dir)) return found
-  for (const name of readdirSync(dir)) {
-    const slug = name.endsWith('.md') ? name.slice(0, -3) : ''
-    if (!SLUG.test(slug)) continue
+  for (const [slug, file] of deckFiles(root)) {
     try {
-      found.set(slug, versionOf(readFileSync(join(dir, name), 'utf8')))
+      found.set(slug, versionOf(readFileSync(file, 'utf8')))
     } catch {
       /* Gone between the listing and the read: it is reported as gone next time. */
     }
@@ -63,7 +65,7 @@ function rescan(group: Group): void {
   /* A project folder that is gone — renamed, or moved, and not yet said to be anywhere — has no decks
      to report gone. Nothing is said until the group is told where it is (`lookAt`). */
   if (!existsSync(group.root)) return
-  const now = versions(group.dir)
+  const now = versions(group.root)
   const changes: DeckChange[] = []
   for (const [slug, version] of now) if (group.known.get(slug) !== version) changes.push({ slug, version })
   for (const slug of group.known.keys()) if (!now.has(slug)) changes.push({ slug, version: null })
@@ -74,7 +76,11 @@ function rescan(group: Group): void {
 function attach(group: Group): void {
   if (group.watcher || !existsSync(group.dir)) return
   try {
-    group.watcher = watch(group.dir, () => settle(group))
+    const under = group.under
+    group.watcher = watch(group.dir, { recursive: under !== null }, (_event, name) => {
+      if (under !== null && !(typeof name === 'string' && `/${name.replace(/\\/g, '/')}`.includes(`/${under}`))) return
+      settle(group)
+    })
     group.watcher.on('error', () => {
       group.watcher?.close()
       group.watcher = null
@@ -98,14 +104,15 @@ function lookForFolder(group: Group): void {
  * Say where a group's project is now. The same project in another folder is the same group: its
  * watch moves with it and what it has seen is kept, so only a real change to a deck is reported.
  */
-function lookAt(group: Group, root: string, dir: string): void {
-  if (group.dir === dir) return
+function lookAt(group: Group, root: string, dir: string, under: string | null): void {
+  if (group.dir === dir && group.under === under) return
   group.watcher?.close()
   group.watcher = null
   if (group.timer) clearTimeout(group.timer)
   group.timer = null
   group.root = root
   group.dir = dir
+  group.under = under
   attach(group)
   lookForFolder(group)
 }
@@ -122,18 +129,19 @@ function settle(group: Group): void {
  * every couple of seconds rather than having one made by a read.
  */
 export function watchDecks(project: string, listener: Listener<DeckChange>): Result<() => void> {
-  const dir = slidesDir(project, false)
+  const dir = watchedOf(project)
   if (!dir.ok) return dir
   const key = keyOf(dir.value.root)
   let group = groups.get(key)
-  if (group) lookAt(group, dir.value.root, dir.value.dir)
+  if (group) lookAt(group, dir.value.root, dir.value.path, dir.value.under)
   else {
     group = {
       key,
       root: dir.value.root,
-      dir: dir.value.dir,
+      dir: dir.value.path,
+      under: dir.value.under,
       listeners: new Set(),
-      known: versions(dir.value.dir),
+      known: versions(dir.value.root),
       watcher: null,
       timer: null,
       poll: null,
@@ -163,11 +171,11 @@ export function watchDecks(project: string, listener: Listener<DeckChange>): Res
  * missing; a change the watcher also saw is still sent once.
  */
 export function poke(project: string): void {
-  const dir = slidesDir(project, false)
+  const dir = watchedOf(project)
   if (!dir.ok) return
   const group = groups.get(keyOf(dir.value.root))
   if (!group) return
-  lookAt(group, dir.value.root, dir.value.dir)
+  lookAt(group, dir.value.root, dir.value.path, dir.value.under)
   attach(group)
   settle(group)
 }
@@ -179,7 +187,7 @@ export function poke(project: string): void {
  * is said of a deck not seen yet, or to nobody.
  */
 export function tellDeck(project: string, slug: string): void {
-  const dir = slidesDir(project, false)
+  const dir = watchedOf(project)
   if (!dir.ok) return
   const group = groups.get(keyOf(dir.value.root))
   if (!group) return

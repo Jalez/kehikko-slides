@@ -28,11 +28,14 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   /* Where a host files this module in its list, most fitting first. */
   tags: ['writing'],
   summary: 'Presentation decks for a paper: Markdown slides that follow the paper as you read and present.',
+  /* The format of what this module keeps under `.kehikot/`. Raise it only in the release that first writes data an older release cannot read.
+     2: on the tree of spaces, each space's decks in its own folder, the undo trail in Root's (`store.ts`). */
+  dataVersion: 2,
   /* What this module's PRESENCE obliges an agent to do. Composed into every
      agent's prompt on the canvas, so write it to somebody who just arrived. */
   guidance:
-    'This canvas has Slides on it: presentation decks kept as Markdown files in the project, at '
-    + '.kehikot/slides/<deck>.md. Slides linked to a paper section follow the paper as it is read, and turn the '
+    'This canvas has Slides on it: presentation decks kept as Markdown files in the project, each in its space’s '
+    + 'folder under .kehikot/. Slides linked to a paper section follow the paper as it is read, and turn the '
     + 'paper when shown. `list_decks` and `read_deck` show what exists; read a deck before changing it. To draft a '
     + 'talk, read the document’s sections and source with the document provider’s tools, then `create_deck` and `write_deck` with one or '
     + 'more slides per section and speaker notes after a `Notes:` line, and `link_slide` each slide to its section. '
@@ -64,7 +67,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
     /* `services:read` is `services.find`, from the server: which module keeps the project's document
        (`document.proposals`), so a slide may cite and show the files in that module's folder, and an error
        can name its tools (`host-ask.ts`, `documentsOf`). */
-    uses: ['epics:read', 'passage:set', 'showing:set', 'state:keep', 'address:open', 'agents:message', 'services:read'],
+    /* `spaces:read` is `spaces.tree`, from the server: on the tree of spaces, which space keeps which deck (`host-ask.ts`, `holdTreeOf`). */
+    uses: ['epics:read', 'passage:set', 'showing:set', 'state:keep', 'address:open', 'agents:message', 'services:read', 'spaces:read'],
     /* True because this module keeps material and takes writes: the host then
        frames it on its real origin, so its scripts and `/api` calls are plain
        same-origin requests and nothing needs a permissive CORS header that

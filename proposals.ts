@@ -12,6 +12,9 @@ import { readDeck, recordedWrite } from './store.ts'
  * is `<project>/.kehikot/slides/proposals/all.json`; a deck's text is read with
  * `readDeck`, and an accepted proposal is written with `recordedWrite`, so it is
  * in the deck's history and can be undone like any other agent write.
+ *
+ * On the tree of spaces the book stays in that flat folder: the protocol's `fileKeeper` names no space, so it is
+ * not moved with the decks (`moveIntoTree` in `store.ts`) until the protocol can keep it in Root.
  */
 export const PROPOSALS: ProposalDoorOptions = {
   what: 'a deck',

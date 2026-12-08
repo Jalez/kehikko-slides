@@ -1,4 +1,6 @@
-import { KEHIKOT_DIR, type Anchor } from 'kehikot-module-protocol'
+import { KEHIKOT_DIR, moduleFolder, spaceOfKehikotPath, type Anchor } from 'kehikot-module-protocol'
+
+import { ID } from '../manifest.ts'
 
 import { slideAt, slideRanges, type SectionLink, type Slide } from '../deck/format.ts'
 
@@ -106,9 +108,21 @@ export function passageKey(passage: PassageLike | null | undefined): string {
   return passage ? `${trimEnd(passage.path)}\0${passage.page ?? ''}\0${passage.from ?? ''}\0${passage.to ?? ''}\0${passage.section?.title ?? ''}` : ''
 }
 
-/** A deck's own file, as a passage from another module names it. */
+/** A deck's own file, as a passage from another module names it, before the project moved to the tree of spaces. */
 export function deckPath(project: string, slug: string): string {
   return absolute(project, `${KEHIKOT_DIR}/slides/${slug}.md`)
+}
+
+/**
+ * Whether a path is this deck's own file: the flat one (`deckPath`), or, on the tree of spaces, the deck in any
+ * space's `modules/slides/` (`spaceOfKehikotPath`, the protocol's one reading of such a path). A slug names one deck
+ * in the whole project, so whichever space keeps it, that is the deck.
+ */
+export function isDeckPath(path: string, project: string, slug: string): boolean {
+  if (samePath(path, deckPath(project, slug))) return true
+  const rel = projectRelative(project, path)
+  const at = rel === null ? null : spaceOfKehikotPath(rel)
+  return at !== null && at.module === moduleFolder(ID) && at.rest === `${slug}.md`
 }
 
 /**
@@ -124,7 +138,7 @@ export function deckPath(project: string, slug: string): string {
  * point again changes the passage, or uses `show_slide`.
  */
 export function slidePointed(passage: PassageLike | null | undefined, project: string, slug: string, text: string): number | null {
-  if (!passage || !samePath(passage.path, deckPath(project, slug))) return null
+  if (!passage || !isDeckPath(passage.path, project, slug)) return null
   if (typeof passage.from === 'number') {
     /* Bytes on the wire, characters in the editor. */
     const bytes = new TextEncoder().encode(text)

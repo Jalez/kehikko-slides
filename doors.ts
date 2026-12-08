@@ -1,6 +1,18 @@
 import { isAbsolute, relative } from 'node:path'
 
-import { DOOR_PROJECT_SAYS, KEHIKOT_DIR, PLACE_PARAM, linesOf, resolveSource, type CitationView } from 'kehikot-module-protocol'
+import {
+  DOOR_PROJECT_SAYS,
+  KEHIKOT_DIR,
+  PLACE_PARAM,
+  ROOT_SPACE_NAME,
+  doorSpaceOf,
+  linesOf,
+  resolveSource,
+  spaceArgument,
+  spaceRefSchema,
+  spaceSaid,
+  type CitationView,
+} from 'kehikot-module-protocol'
 
 import { establishBuild, mintTicket, refuseTicket, streams, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 
@@ -22,7 +34,7 @@ import { answerProposalTool, decideProposal, decisionOf, openProposals, proposal
 import { placeToken, rememberFiler } from './digest.ts'
 import { PROPOSALS, SITE } from './proposals.ts'
 import { POINTER, POINTER_DID, citedStream, citing, followPointer, followTalk, heardPointer, moveTalk, pointAt, poke, watchDecks } from './live.ts'
-import { documentsOf, resolveFolder, setHostResolve, type Documents } from './host-ask.ts'
+import { documentsOf, holdTreeOf, resolveFolder, setHostResolve, type Documents } from './host-ask.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import {
   NO_PROJECT,
@@ -32,6 +44,7 @@ import {
   citedText,
   createDeck,
   deleteDeck,
+  heldTree,
   history,
   listDecks,
   PICTURE_HEADERS,
@@ -98,7 +111,27 @@ export async function projectAt(value: unknown): Promise<ProjectAt> {
   if (!named) return { ok: false, why: NO_PROJECT, status: 400 }
   const at = await resolveFolder(named)
   if (!at.ok) return { ok: false, why: at.why, status: at.reason === 'unnamed' ? 400 : 404 }
+  /* On the tree of spaces, which space keeps which deck is the host's tree: asked here, for every door that follows. */
+  await holdTreeOf(at.path)
   return { ok: true, path: at.path, id: at.id ?? null, movedFrom: at.movedFrom ?? null }
+}
+
+/** The space a page says the person is in: its ids, root first; `[]` for Root. Anything else is Root. */
+function spaceOf(value: unknown): string[] {
+  const parsed = spaceRefSchema.safeParse(typeof value === 'string' ? (value ? value.split('/') : []) : value)
+  return parsed.success ? parsed.data : []
+}
+
+/**
+ * The space a door call is about, on the tree (`doorSpaceOf`: `space`, else the older `epic`, else Root); null for a
+ * project not on the tree, where a deck belongs where its epic tag says.
+ */
+function doorSpace(project: string, args: Record<string, unknown>): string[] | null {
+  const at = heldTree(project)
+  if (!at) return null
+  const space = doorSpaceOf(args, at.tree)
+  if (!space.ok) throw new Error(`${space.why} Nothing was done.`)
+  return space.ids
 }
 
 export { setHostResolve }
@@ -111,8 +144,9 @@ const PROJECT = {
   project: {
     type: 'string',
     description:
-      'The absolute directory of the project — the folder the canvas is standing in. Decks are kept inside it, at '
-      + `<project>/${KEHIKOT_DIR}/slides/<deck>.md, so this is where the file is, not a label.`,
+      'The absolute directory of the project — the folder the canvas is standing in. Decks are kept inside it, in '
+      + `each space's folder under <project>/${KEHIKOT_DIR}/ (before the project moved to the tree of spaces, `
+      + `<project>/${KEHIKOT_DIR}/slides/<deck>.md), so this is where the file is, not a label.`,
   },
 } as const
 
@@ -137,10 +171,12 @@ function tools() {
       name: 'list_decks',
       /* Reads the list and nothing else. */
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      description: 'The slide decks in a project, most recently changed first. Give epic to see only that epic’s decks.',
+      description:
+        'The slide decks in a project. Give space to see that space’s decks and every sub-space’s, nested like the tree of '
+        + 'spaces; without it, every deck in the project. Within a space, most recently changed first.',
       inputSchema: {
         type: 'object',
-        properties: { ...PROJECT, epic: { type: 'string', description: 'An epic slug, as list_epics spells it.' } },
+        properties: { ...PROJECT, ...spaceArgument },
         required: ['project'],
       },
     },
@@ -170,7 +206,7 @@ function tools() {
         properties: {
           ...PROJECT,
           title: { type: 'string', description: 'The deck’s title.' },
-          epic: { type: 'string', description: 'The epic this talk belongs to, as list_epics spells it. Optional.' },
+          ...spaceArgument,
           ...AGENT_ARG,
         },
         required: ['project', 'title'],
@@ -471,25 +507,35 @@ const READS_DOCUMENTS = new Set(['read_deck', 'link_slide', 'cite_slide'])
 function call(name: string, args: Record<string, unknown>, documents: Documents | null): string {
   if (name === 'list_decks') {
     const project = projectOf(args, name)
-    const epic = str(args.epic, 80)
-    const decks = must(listDecks(project), name).filter((one) => !epic || one.epic === epic)
+    const space = doorSpace(project, args)
+    /* Off the tree a deck belongs where its epic tag says, so the older `epic` is a filter there. */
+    const epic = space === null ? str(args.epic, 80) : ''
+    const decks = must(listDecks(project, space), name).filter((one) => !epic || one.epic === epic)
     if (!decks.length) {
-      return epic ? `No deck in ${project} belongs to the epic "${epic}". create_deck starts one.` : `There are no decks in ${project} yet. create_deck starts one.`
+      return epic ? `No deck in ${project} belongs to the epic "${epic}". create_deck starts one.` : `There are no decks in ${project}${space?.length ? ' in that space' : ''} yet. create_deck starts one.`
     }
-    return decks
-      .map(
-        (one) =>
-          `- ${one.slug}: "${one.title}"${one.epic ? `, epic ${one.epic}` : ''}, ${one.slides} slide${one.slides === 1 ? '' : 's'}, `
+    const lines: string[] = []
+    let heading: string | null = null
+    for (const one of decks) {
+      /* On the tree, each space's decks under its name, indented by how deep it is under the space asked about. */
+      const indent = one.space ? '  '.repeat(Math.max(0, one.space.length - (space?.length ?? 0))) : ''
+      const said = one.space ? (one.space.length ? spaceSaid(one.space) : ROOT_SPACE_NAME) : null
+      if (said !== null && said !== heading) lines.push(`${indent}${said}:`)
+      heading = said
+      lines.push(
+        `${indent}- ${one.slug}: "${one.title}"${one.epic && !one.space ? `, epic ${one.epic}` : ''}, ${one.slides} slide${one.slides === 1 ? '' : 's'}, `
           + `changed ${new Date(one.updated).toISOString()}`,
       )
-      .join('\n')
+    }
+    return lines.join('\n')
   }
 
   if (name === 'read_deck') return readDeckText(projectOf(args, name), deckOf(args), documents)
 
   if (name === 'create_deck') {
     const project = projectOf(args, name)
-    const made = must(createDeck(project, str(args.title, 400), str(args.epic, 100) || null), name)
+    const space = doorSpace(project, args)
+    const made = must(createDeck(project, str(args.title, 400), space?.at(-1) ?? (str(args.epic, 100) || null), space), name)
     record(project, made.slug, null, by(args, `created the deck "${str(args.title, 200)}"`))
     poke(project)
     return `Created "${made.slug}" with one title slide. write_deck fills it; read_deck shows it.`
@@ -713,7 +759,7 @@ export async function answer(
   ticket: string | null,
 ): Promise<Reply | null> {
   if (path === '/healthz') {
-    return ok({ id: ID, version: VERSION, where: `<project>/${KEHIKOT_DIR}/slides/<deck>.md` })
+    return ok({ id: ID, version: VERSION, where: `<project>/${KEHIKOT_DIR}/…/modules/slides/<deck>.md` })
   }
 
   if (path === '/mcp') {
@@ -789,9 +835,9 @@ export async function answer(
     return reply
   }
 
-  if (path === PATHS.decks && method === 'GET') return done(listDecks(project), (decks) => ({ decks }))
+  if (path === PATHS.decks && method === 'GET') return done(listDecks(project, spaceOf(query.get('space'))), (decks) => ({ decks }))
   if (path === PATHS.decks && method === 'POST') {
-    return after(done(createDeck(project, field(body, 'title'), field(body, 'epic') || null), (made) => ({
+    return after(done(createDeck(project, field(body, 'title'), field(body, 'epic') || null, spaceOf(body?.space)), (made) => ({
       slug: made.slug,
       version: made.version,
     })))

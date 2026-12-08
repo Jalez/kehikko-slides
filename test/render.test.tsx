@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import { Screen, byEpic } from '../src/app.tsx'
+import { Screen } from '../src/app.tsx'
+import { byPlace } from '../src/lib/places.ts'
 import { DECK, FakeEditor, caretAt, draw, editor, fakeDecks, following, footItem, host, item, jumps, openDeck, pause, press, pressFooter, preview, type, wire } from './fakes.tsx'
 
 afterEach(cleanup)
@@ -43,7 +44,7 @@ describe('empty states', () => {
 describe('the deck switcher', () => {
   test('orders the open epic first, then the rest', () => {
     const one = (slug: string, epic: string | null) => ({ slug, title: slug, epic, slides: 1, updated: 0 })
-    const ordered = byEpic([one('b', null), one('z', 'mine'), one('a', 'other'), one('m', 'mine')], ['mine'])
+    const ordered = byPlace([one('b', null), one('z', 'mine'), one('a', 'other'), one('m', 'mine')], { epic: 'mine', parts: [] })
     expect(ordered.map((deck) => deck.slug)).toEqual(['m', 'z', 'a', 'b'])
   })
 

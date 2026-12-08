@@ -15,7 +15,7 @@ import { headerOf, type Work } from '@/header'
 import { HeaderMenu } from '@/header-menu'
 import { HistoryDialog } from '@/history'
 import { OpenAddressContext, openerOf } from '@/lib/links'
-import { deckAt, homeOf, isKept, migrated, type Kept, type Place } from '@/lib/places'
+import { byPlace, deckAt, homeOf, isKept, migrated, sectionOf, spaceOf, type Kept, type Place } from '@/lib/places'
 import { PictureProject } from '@/slides/markdown'
 import { decks as realDecks, type Decks } from '@/wire/decks'
 import { useKeeps, useKehikot, type Host, type Press } from '@/wire/use-kehikot'
@@ -95,31 +95,39 @@ export function Screen({
   const [work, setWork] = useState<Work | null>(null)
   const act = useRef<Press | null>(null)
 
+  /* The space the person is in, by ids: on the tree of spaces, its decks and each sub-space's are listed. */
+  const viewIds = spaceOf(place).ids
+  const view = viewIds.join('/')
   const refresh = useCallback(async () => {
     if (!project) return
     try {
-      setList(await decks.list(project))
+      setList(await decks.list(project, view ? view.split('/') : []))
       setFailed(null)
     } catch (caught) {
       setFailed(said(caught))
       setList((was) => was ?? [])
     }
-  }, [decks, project])
+  }, [decks, project, view])
 
+  const latest = useRef(refresh)
+  latest.current = refresh
   useEffect(() => {
     /* The open deck stays: it is kept for this container, and one that is not in this project's list
        is replaced by the first below. */
     setList(null)
     if (!project) return
-    void refresh()
     return decks.watch(project, (event) => {
       /* A fresh object each time, so the same version announced twice still arrives. */
       setWatched({ ...event })
-      void refresh()
+      void latest.current()
     })
-  }, [project, decks, refresh])
+  }, [project, decks])
+  /* Read again for another space without letting go of the list on screen: arriving is never a blank. */
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
 
-  const ordered = useMemo(() => byEpic(list ?? [], homeOf(place).tags), [list, place])
+  const ordered = useMemo(() => byPlace(list ?? [], place), [list, place])
 
   /* The deck this place shows, worked out from what is on disk and what the place kept, so arriving
      somewhere is the same render as the place changing: nothing of the place before is ever drawn.
@@ -140,7 +148,7 @@ export function Screen({
   const create = async (title: string) => {
     if (!project) return false
     try {
-      const slug = await decks.create(project, title, homeOf(place).epic)
+      const slug = await decks.create(project, title, homeOf(place).epic, viewIds)
       await refresh()
       setOpen(slug)
       return true
@@ -191,8 +199,8 @@ export function Screen({
   /* The host draws the footer: where the page is in the deck, the save word and what went wrong are said there, not drawn here. */
   const footed = host.where === 'hosted' && host.drawsFooter === true
   const items = useMemo(
-    () => (project && list && !cover ? headerOf({ decks: ordered.map((one) => ({ slug: one.slug, title: one.title })), open, work: open ? work : null, surface: host.drawsHeader === true, footed }) : []),
-    [project, list, cover, ordered, open, work, host.drawsHeader, footed],
+    () => (project && list && !cover ? headerOf({ decks: ordered.map((one) => ({ slug: one.slug, title: one.title, section: sectionOf(one, place) })), open, work: open ? work : null, surface: host.drawsHeader === true, footed }) : []),
+    [project, list, cover, ordered, open, work, host.drawsHeader, footed, place],
   )
   const itemsKey = JSON.stringify(items)
   const { header } = host
@@ -337,13 +345,6 @@ export function Screen({
       </main>
     </div>
   )
-}
-
-/** The open epic's decks first, then the rest, each group by title. */
-export function byEpic(list: DeckSummary[], tags: readonly string[]): DeckSummary[] {
-  const byTitle = (a: DeckSummary, b: DeckSummary) => a.title.localeCompare(b.title)
-  const ours = (one: DeckSummary) => one.epic != null && tags.includes(one.epic)
-  return [...list.filter(ours).sort(byTitle), ...list.filter((one) => !ours(one)).sort(byTitle)]
 }
 
 function said(caught: unknown): string {

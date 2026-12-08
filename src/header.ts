@@ -40,7 +40,8 @@ export interface Work {
 }
 
 export interface HeaderState {
-  decks: { slug: string; title: string }[]
+  /** `section`: the heading a sub-space's deck is offered under (`sectionOf`); none for the place's own. */
+  decks: { slug: string; title: string; section?: string | null }[]
   open: string | null
   /** Null while no deck is open, or its text has not arrived. */
   work: Work | null
@@ -94,7 +95,7 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
 
   const decks = state.decks.slice(0, LIMITS.HEADER_OPTIONS)
   if (decks.length) {
-    const options = decks.map((one, i) => ({ id: `d${i}`, label: cut(one.title) }))
+    const options = decks.map((one, i) => ({ id: `d${i}`, label: cut(one.title), ...(one.section ? { group: cut(one.section, LIMITS.HEADER_OPTION_GROUP) } : {}) }))
     const at = decks.findIndex((one) => one.slug === state.open)
     /* Which deck is open is held state, so with one open the picker is a switch resting on it. With none open
        there is nothing held, and the picker is a jump. */
