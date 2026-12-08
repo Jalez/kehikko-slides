@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 
 import { Screen } from '../src/app.tsx'
-import { deckAt, homeOf, migrated, placeKey, withoutOld } from '../src/lib/places.ts'
+import { deckAt, homeOf, migrated, olderKey } from '../src/lib/places.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { FakeEditor, fakeDecks, host, openDeck, pause, press } from './fakes.tsx'
 
@@ -13,32 +13,34 @@ const LIST = [
   { slug: 'other', title: 'Another talk', epic: null, slides: 1, updated: 0 },
 ]
 const deck = (slug: string, epic: string | null) => ({ slug, title: slug, epic, slides: 1, updated: 0 })
+/** An instance key nothing is kept under yet: what is found is found under the older spellings. */
+const NEW = 'fresh:kehikot.slides'
 
 describe('a place', () => {
   test('an older host and a host that says spaces name the same place', () => {
     const said = (...ids: string[]) => ({ epic: ids[0] ?? null, parts: [], space: { path: ids.map((id) => ({ id })), picked: [] } })
-    expect(placeKey(said('a'))).toBe(placeKey({ epic: 'a', parts: [] }))
-    expect(placeKey(said('a', 'p'))).toBe(placeKey({ epic: 'a', parts: ['p'] }))
-    expect(placeKey({ epic: 'a', parts: ['q', 'p'] })).toBe(placeKey({ epic: 'a', parts: ['p', 'q'] }))
-    expect(placeKey({ epic: 'a', parts: ['p', 'q'] })).toBe(placeKey({ epic: 'a', parts: [], space: { path: [{ id: 'a' }], picked: ['q', 'p'] } }))
-    expect(placeKey({ epic: null, parts: [] })).toBe('project')
-    expect(placeKey(said('a', 'b', 'c'))).not.toBe(placeKey(said('a', 'b')))
+    expect(olderKey(said('a'))).toBe(olderKey({ epic: 'a', parts: [] }))
+    expect(olderKey(said('a', 'p'))).toBe(olderKey({ epic: 'a', parts: ['p'] }))
+    expect(olderKey({ epic: 'a', parts: ['q', 'p'] })).toBe(olderKey({ epic: 'a', parts: ['p', 'q'] }))
+    expect(olderKey({ epic: 'a', parts: ['p', 'q'] })).toBe(olderKey({ epic: 'a', parts: [], space: { path: [{ id: 'a' }], picked: ['q', 'p'] } }))
+    expect(olderKey({ epic: null, parts: [] })).toBe('project')
+    expect(olderKey(said('a', 'b', 'c'))).not.toBe(olderKey(said('a', 'b')))
   })
 
   test('a space and its direct sub-spaces share its decks; a grandchild does not', () => {
     const at = (...ids: string[]) => ({ epic: ids[0] ?? null, parts: [], space: { path: ids.map((id) => ({ id })) } })
     const list = [deck('x', 'a'), deck('y', 'b')]
-    expect(deckAt(list, at('a'), {})).toBe('x')
-    expect(deckAt(list, at('a', 'p'), {})).toBe('x')
-    expect(deckAt(list, at('a', 'p', 'q'), {})).toBeNull()
-    expect(deckAt(list, at('a', 'p', 'q'), { [placeKey(at('a', 'p', 'q'))]: 'y' })).toBe('y')
-    expect(deckAt(list, at('c'), {})).toBeNull()
+    expect(deckAt(list, at('a'), {}, NEW)).toBe('x')
+    expect(deckAt(list, at('a', 'p'), {}, NEW)).toBe('x')
+    expect(deckAt(list, at('a', 'p', 'q'), {}, NEW)).toBeNull()
+    expect(deckAt(list, at('a', 'p', 'q'), { [olderKey(at('a', 'p', 'q'))]: 'y' }, NEW)).toBe('y')
+    expect(deckAt(list, at('c'), {}, NEW)).toBeNull()
     expect(homeOf(at('a', 'p')).tags).toEqual(['p', 'a'])
   })
 
   test('a kept deck that is gone is not shown', () => {
-    expect(deckAt([deck('x', 'a')], { epic: 'a', parts: [] }, { a: 'gone' })).toBe('x')
-    expect(deckAt([deck('x', 'b')], { epic: 'a', parts: [] }, { a: 'gone' })).toBeNull()
+    expect(deckAt([deck('x', 'a')], { epic: 'a', parts: [] }, { a: 'gone' }, NEW)).toBe('x')
+    expect(deckAt([deck('x', 'b')], { epic: 'a', parts: [] }, { a: 'gone' }, NEW)).toBeNull()
   })
 })
 
@@ -48,46 +50,45 @@ describe('a space that moves in the tree', () => {
 
   test('keeps its deck under its own id when it moves to another parent or to the top', () => {
     const before = at('a', 'a', 'p', 'q')
-    const kept = { [placeKey(before)]: 'z' }
-    expect(placeKey(before)).toBe('q')
-    expect(deckAt(list, at('b', 'b', 'q'), kept)).toBe('z')
-    expect(deckAt(list, at('q', 'q'), kept)).toBe('z')
+    const kept = { [olderKey(before)]: 'z' }
+    expect(olderKey(before)).toBe('q')
+    expect(deckAt(list, at('b', 'b', 'q'), kept, NEW)).toBe('z')
+    expect(deckAt(list, at('q', 'q'), kept, NEW)).toBe('z')
   })
 
   test('a moved top-level space keeps its deck', () => {
-    const kept = { [placeKey(at('a', 'a'))]: 'z' }
-    expect(deckAt(list, at('b', 'b', 'a'), kept)).toBe('z')
+    const kept = { [olderKey(at('a', 'a'))]: 'z' }
+    expect(deckAt(list, at('b', 'b', 'a'), kept, NEW)).toBe('z')
     expect(homeOf(at('b', 'b', 'a', 'c')).tags).toEqual(['c', 'a'])
   })
 
   test('a space shares with its parent and children at any depth, not by how deep it sits', () => {
     const l = [deck('top', 'a'), deck('mid', 'p'), deck('deep', 'q'), deck('far', 'r')]
-    expect(deckAt(l, at('a', 'a'), {})).toBe('top')
-    expect(deckAt(l, at('a', 'a', 'p'), {})).toBe('mid') // own deck first by title
-    expect(deckAt([deck('top', 'a')], at('a', 'a', 'p'), {})).toBe('top')
-    expect(deckAt([deck('mid', 'p')], at('a', 'a', 'p', 'q', 'r'), {})).toBeNull()
-    expect(deckAt([deck('deep', 'q')], at('a', 'a', 'p', 'q', 'r'), {})).toBe('deep')
+    expect(deckAt(l, at('a', 'a'), {}, NEW)).toBe('top')
+    expect(deckAt(l, at('a', 'a', 'p'), {}, NEW)).toBe('mid') // own deck first by title
+    expect(deckAt([deck('top', 'a')], at('a', 'a', 'p'), {}, NEW)).toBe('top')
+    expect(deckAt([deck('mid', 'p')], at('a', 'a', 'p', 'q', 'r'), {}, NEW)).toBeNull()
+    expect(deckAt([deck('deep', 'q')], at('a', 'a', 'p', 'q', 'r'), {}, NEW)).toBe('deep')
     expect(homeOf(at('a', 'a', 'p', 'q', 'r')).tags).toEqual(['r', 'q'])
   })
 
   test('a moved space shares with its new parent and its children follow', () => {
     const l = [deck('b-deck', 'b'), deck('a-deck', 'a'), deck('p-deck', 'p')]
-    expect(deckAt([l[0]!, l[1]!], at('b', 'b', 'a'), {})).toBe('a-deck')
-    expect(deckAt([l[0]!], at('b', 'b', 'a'), {})).toBe('b-deck')
-    expect(deckAt([l[1]!], at('b', 'b', 'a', 'p'), {})).toBe('a-deck')
-    expect(deckAt([l[2]!], at('b', 'b', 'a', 'p', 'c'), {})).toBe('p-deck')
+    expect(deckAt([l[0]!, l[1]!], at('b', 'b', 'a'), {}, NEW)).toBe('a-deck')
+    expect(deckAt([l[0]!], at('b', 'b', 'a'), {}, NEW)).toBe('b-deck')
+    expect(deckAt([l[1]!], at('b', 'b', 'a', 'p'), {}, NEW)).toBe('a-deck')
+    expect(deckAt([l[2]!], at('b', 'b', 'a', 'p', 'c'), {}, NEW)).toBe('p-deck')
   })
 
-  test('a deck kept under the old path key is found, and the old key goes only once the new one holds it', () => {
+  test('a deck kept under an older key is found for the instance key, and the older entries stay', () => {
     const place = at('a', 'a', 'p')
     const old = { 'a.p': 'z', other: 'y' }
-    expect(deckAt(list, place, old)).toBe('z')
-    const next = migrated(old, place)
-    expect(next).toEqual({ 'a.p': 'z', other: 'y', p: 'z' })
-    expect(withoutOld(old, place)).toBe(old)
-    expect(withoutOld(next, place)).toEqual({ p: 'z', other: 'y' })
+    expect(deckAt(list, place, old, NEW)).toBe('z')
+    expect(migrated(old, place, NEW)).toEqual({ 'a.p': 'z', other: 'y', [NEW]: 'z' })
     // an old key from before the space moved is found by the space's own id
-    expect(migrated({ 'a.p': 'z' }, at('b', 'b', 'p'))).toEqual({ 'a.p': 'z', p: 'z' })
+    expect(migrated({ 'a.p': 'z' }, at('b', 'b', 'p'), NEW)).toEqual({ 'a.p': 'z', [NEW]: 'z' })
+    // the instance key's own deck wins over every older one
+    expect(deckAt(list, place, { p: 'x', [NEW]: 'z' }, NEW)).toBe('z')
   })
 })
 
@@ -140,6 +141,29 @@ describe('switching places', () => {
     await waitFor(() => expect(empty()).toBeDefined())
     run.go({ epic: 'thesis' })
     await waitFor(() => expect(openDeck()).toBe('Defence'))
+  })
+
+  test('a kehikko swap keeps the space’s deck: it is filed under the instance key (protocol 2.133.0), the older entry kept', async () => {
+    const fake = fakeDecks({}, { list: LIST })
+    const INSTANCE = 'thesis/chapter/section:kehikot.slides'
+    /* Kept by an older release under the space's own id. */
+    let kept: unknown = { places: { section: 'other' } }
+    const places = () => (kept as { places: Record<string, string> }).places
+    const at = (kehikko: string) =>
+      ({
+        ...host({ ...space('thesis', 'chapter', 'section'), instance: { key: INSTANCE } }),
+        kehikko: { id: 1, key: kehikko, name: kehikko },
+        kept,
+        read: () => ({ kept }),
+        remember: (next: never) => void (kept = next),
+      }) as Host
+    const view = render(<Screen host={at('aaaa1111')} decks={fake.decks} editor={FakeEditor} saveDelay={20} />)
+    await waitFor(() => expect(openDeck()).toBe('Another talk'))
+    await waitFor(() => expect(places()[INSTANCE]).toBe('other'))
+    view.rerender(<Screen host={at('bbbb2222')} decks={fake.decks} editor={FakeEditor} saveDelay={20} />)
+    await pause(10)
+    expect(openDeck()).toBe('Another talk')
+    expect(places().section).toBe('other')
   })
 
   test('the deck this container kept before places existed is the first place’s', async () => {
