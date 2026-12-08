@@ -43,7 +43,7 @@ describe('empty states', () => {
 describe('the deck switcher', () => {
   test('orders the open epic first, then the rest', () => {
     const one = (slug: string, epic: string | null) => ({ slug, title: slug, epic, slides: 1, updated: 0 })
-    const ordered = byEpic([one('b', null), one('z', 'mine'), one('a', 'other'), one('m', 'mine')], 'mine')
+    const ordered = byEpic([one('b', null), one('z', 'mine'), one('a', 'other'), one('m', 'mine')], ['mine'])
     expect(ordered.map((deck) => deck.slug)).toEqual(['m', 'z', 'a', 'b'])
   })
 
