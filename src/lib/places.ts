@@ -3,6 +3,11 @@ import type { DeckSummary } from '../../deck/api.ts'
 /**
  * The deck each place shows.
  *
+ * Since protocol 2.133.0 a place's deck is filed under its instance key (`instanceKeyOf`: the space and
+ * this module, whatever kehikko shows it), the one rule every module keys by. The spellings below
+ * (`olderKey`, `pathKey`) are what earlier releases filed under: still read, lazily, never written
+ * (`migrated`), and nothing kept under them is removed.
+ *
  * A place is the space the person stands in (`context.space`, protocol 2.89.0): its path of ids from
  * the top-level space and the children picked out together. A host from before spaces says only an
  * epic and its picked parts, which is the same place by the same mapping the protocol uses: the epic
@@ -34,11 +39,10 @@ export function spaceOf(place: Place): { ids: string[]; picked: string[] } {
 const withPicked = (name: string, picked: readonly string[]) => (picked.length ? `${name}|${picked.join(',')}` : name)
 
 /**
- * The key a place's deck is kept under: the space's own id, which never changes and is unique in a
- * project, so the deck stays with the space when it moves in the tree. The project's own place, with no
- * space, is `project`.
+ * The key a place's deck was kept under before instance keys: the space's own id, with the children
+ * picked out; the project's own place, `project`. Still read, never written.
  */
-export function placeKey(place: Place): string {
+export function olderKey(place: Place): string {
   const { ids, picked } = spaceOf(place)
   if (!ids.length) return 'project'
   return withPicked(ids[ids.length - 1]!, picked)
@@ -62,30 +66,22 @@ export function oldKeys(kept: Kept, place: Place): string[] {
   const { ids, picked } = spaceOf(place)
   const own = ids[ids.length - 1]
   if (!own) return []
-  const key = placeKey(place)
+  const key = olderKey(place)
   const tail = picked.length ? `|${picked.join(',')}` : ''
   return Object.keys(kept).filter((one) => one !== key && one.endsWith(tail) && (tail ? true : !one.includes('|')) && endOf(one) === own)
 }
 
 /**
- * `kept` with this place's deck under its own key: the one it has, else the one an old path key had
- * (this path first). Nothing is removed; see `withoutOld`.
+ * `kept` with this place's deck under its instance key `key`: the one it has, else — found lazily — the
+ * one it had under an older spelling (its own id, then its path, then a path it had before it moved).
+ * Nothing is removed: the older entries stay as they were.
  */
-export function migrated(kept: Kept, place: Place): Kept {
-  const key = placeKey(place)
+export function migrated(kept: Kept, place: Place, key: string): Kept {
   if (kept[key]) return kept
+  const older = olderKey(place)
   const exact = pathKey(place)
-  const old = (kept[exact] ? exact : null) ?? oldKeys(kept, place)[0]
+  const old = (kept[older] ? older : null) ?? (kept[exact] ? exact : null) ?? oldKeys(kept, place)[0]
   return old ? { ...kept, [key]: kept[old]! } : kept
-}
-
-/** `kept` without the old keys of this place, once its own key holds a deck. Otherwise unchanged. */
-export function withoutOld(kept: Kept, place: Place): Kept {
-  const key = placeKey(place)
-  if (!kept[key]) return kept
-  const gone = new Set([...oldKeys(kept, place), ...(pathKey(place) !== key && kept[pathKey(place)] ? [pathKey(place)] : [])])
-  if (!gone.size) return kept
-  return Object.fromEntries(Object.entries(kept).filter(([one]) => !gone.has(one)))
 }
 
 /**
@@ -116,8 +112,8 @@ const byTitle = (a: DeckSummary, b: DeckSummary) => a.title.localeCompare(b.titl
  * The deck to show at a place, or null: the empty place. The one this place kept, while it still
  * exists; else, the first of the decks it shares (its own and its parent's); else none.
  */
-export function deckAt(list: readonly DeckSummary[], place: Place, kept: Kept): string | null {
-  const own = migrated(kept, place)[placeKey(place)]
+export function deckAt(list: readonly DeckSummary[], place: Place, kept: Kept, key: string): string | null {
+  const own = migrated(kept, place, key)[key]
   if (own && list.some((one) => one.slug === own)) return own
   const { tags } = homeOf(place)
   return [...list].filter((one) => one.epic != null && tags.includes(one.epic)).sort(byTitle)[0]?.slug ?? null

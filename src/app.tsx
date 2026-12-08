@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Cover, coverFor, useKept, useServerStanding, type CoverState } from 'kehikot-module-protocol/client/react'
+import { instanceKeyOf, placeSpaceIds } from 'kehikot-module-protocol'
+
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,13 +15,14 @@ import { headerOf, type Work } from '@/header'
 import { HeaderMenu } from '@/header-menu'
 import { HistoryDialog } from '@/history'
 import { OpenAddressContext, openerOf } from '@/lib/links'
-import { deckAt, homeOf, isKept, migrated, placeKey, withoutOld, type Kept, type Place } from '@/lib/places'
+import { deckAt, homeOf, isKept, migrated, type Kept, type Place } from '@/lib/places'
 import { PictureProject } from '@/slides/markdown'
 import { decks as realDecks, type Decks } from '@/wire/decks'
 import { useKeeps, useKehikot, type Host, type Press } from '@/wire/use-kehikot'
 import { Workspace } from '@/workspace'
 
 import type { DeckSummary, WatchEvent } from '../deck/api.ts'
+import { ID } from '../manifest.ts'
 import type { SaveState } from './use-deck.ts'
 
 /** What the host's cover says while this page reads a deck (protocol 2.84.0): on the first load and after a switch. */
@@ -65,7 +68,7 @@ export function Screen({
   /* Kept per container (protocol 2.51.0): the deck this container shows is a way of looking at the
      project's decks, so it is back after a restart. The decks themselves are files on disk. */
   const keeps = useKeeps(host)
-  /* Each place keeps its own deck, under the place's key. `deck`, the one deck this container used to keep, is
+  /* Each place keeps its own deck, under its instance key. `deck`, the one deck this container used to keep, is
      what the place the page first arrives on had, until the first write of `places`. */
   const [chosen, setChosen] = useKept<Kept | null>(keeps, 'places', null, (value) => value === null || isKept(value))
   const legacy = isRecord(keeps.kept) && typeof keeps.kept.deck === 'string' ? keeps.kept.deck : null
@@ -77,7 +80,8 @@ export function Screen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [host.epic, pickedIds.join(','), spaceIds.join('.'), spacePicked.join(',')],
   )
-  const key = placeKey(place)
+  /* Filed under the instance key (protocol 2.133.0): the space's, whatever kehikko shows it. */
+  const key = instanceKeyOf({ instance: host.instance ?? null, space: { path: placeSpaceIds({ epic: place.epic, parts: place.parts, space: spaceIds }).map((id) => ({ id })) } }, ID)
   const [state, setState] = useState<SaveState | null>(null)
   const [watched, setWatched] = useState<WatchEvent | null>(null)
   /* Bumped to remount the workspace with what is on disk (after an undo). */
@@ -120,21 +124,18 @@ export function Screen({
   /* The deck this place shows, worked out from what is on disk and what the place kept, so arriving
      somewhere is the same render as the place changing: nothing of the place before is ever drawn.
      A place with no deck has none open, and says so. */
-  const keptHere = useMemo(() => migrated(chosen ?? (legacy ? { [key]: legacy } : {}), place), [chosen, legacy, key, place])
-  const open: string | null = list && !(failed && !list.length) ? deckAt(list, place, keptHere) : null
+  const keptHere = useMemo(() => migrated(chosen ?? (legacy ? { [key]: legacy } : {}), place, key), [chosen, legacy, key, place])
+  const open: string | null = list && !(failed && !list.length) ? deckAt(list, place, keptHere, key) : null
   const setOpen = useCallback((slug: string) => setChosen((was) => ({ ...(was ?? {}), [key]: slug })), [setChosen, key])
   /* What was worked out is kept, so a deck made first or removed elsewhere does not move the one on screen. */
   useEffect(() => {
     if (open && keptHere[key] !== open) setOpen(open)
   }, [open, keptHere, key, setOpen])
 
-  /* A deck kept under the old spelling of this place (its path) is written under the place's own id first;
-     only when that is read back from what is kept is the old key dropped. */
+  /* A deck kept under an older spelling of this place is written under its instance key; the older entry stays. */
   useEffect(() => {
-    if (!chosen) return
-    if (!chosen[key] && keptHere[key]) setChosen(keptHere)
-    else if (withoutOld(chosen, place) !== chosen) setChosen(withoutOld(chosen, place))
-  }, [chosen, keptHere, key, place, setChosen])
+    if (chosen && !chosen[key] && keptHere[key]) setChosen(keptHere)
+  }, [chosen, keptHere, key, setChosen])
 
   const create = async (title: string) => {
     if (!project) return false

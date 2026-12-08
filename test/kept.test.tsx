@@ -67,5 +67,5 @@ test('presses write the place’s deck, the pane and following back, keeping wha
   await waitFor(() => expect(item('mode')).toBeDefined())
   press('mode', 'preview')
   press('following', false)
-  await waitFor(() => expect(remembered.at(-1)).toEqual({ other: 1, places: { 'write-chapter-two': 'other' }, mode: 'preview', following: false }))
+  await waitFor(() => expect(remembered.at(-1)).toEqual({ other: 1, places: { 'write-chapter-two:kehikot.slides': 'other' }, mode: 'preview', following: false }))
 })
