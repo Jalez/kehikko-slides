@@ -35,7 +35,6 @@ import {
   type SubtreeNode,
 } from 'kehikot-module-protocol'
 import { copyIntoTree, ensureModuleDir, movedIntoTree, projectOnTree, readSubtree } from 'kehikot-module-protocol/serve'
-import { PROPOSALS_FOLDER } from 'kehikot-module-protocol/proposals/store'
 
 import { HISTORY_PER_DECK, MAX_DECK_CHARS, SLUG, type DeckFile, type DeckSummary, type HistoryEntry } from './deck/api.ts'
 import { emptySlide, parseDeck, retitle, serialiseDeck, slugFor } from './deck/format.ts'
@@ -180,16 +179,15 @@ function spaceOfTag(at: TreeAt, tag: string | null): string[] {
 
 /**
  * The flat folder moved into the tree, once: each deck into the space its `epic` tag names (`spaceOfTag`), and
- * everything else (the undo trail) into Root. Through the protocol's one move (staged, read back, switched by
- * `moved.json` last); the flat folder is kept for the person to remove. The proposals book stays where it is: the
- * protocol's `fileKeeper` keeps it in the flat folder (`proposals.ts`), so moving it would leave a copy nobody writes.
+ * everything else (the undo trail and the proposals book) into Root. Through the protocol's one move (staged, read
+ * back, switched by `moved.json` last); the flat folder is kept for the person to remove.
  */
 export function moveIntoTree(project: string | null | undefined, at: TreeAt): Result<null> {
   const root = projectRoot(project)
   if (!root.ok) return root
   if (movedIntoTree(root.value, ID)) return { ok: true, value: null }
   const flat = moduleDir(root.value, ID)!
-  const names = existsSync(flat) ? readdirSync(flat).filter((name) => name !== PROPOSALS_FOLDER) : []
+  const names = existsSync(flat) ? readdirSync(flat) : []
   const pieces = names.map((name) => {
     const slug = name.endsWith('.md') ? name.slice(0, -3) : ''
     let space: string[] = []

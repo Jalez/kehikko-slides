@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TICKET } from '../doors.ts'
 import { setTreeAsk } from '../host-ask.ts'
 import { deckFiles, holdTree, history, listDecks, readDeck, record, recordedWrite, undo, createDeck, type TreeAt } from '../store.ts'
+import { SITE } from '../proposals.ts'
 import { answer } from './now.ts'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-slides-tree-')))
@@ -68,6 +69,24 @@ describe('the move into the tree', () => {
     expect(existsSync(join(folder(dir), 'moved.json'))).toBe(true)
     /* The old folder is kept as it was. */
     expect(readFileSync(join(flat, 'top.md'), 'utf8')).toBe(deck('Top', 'auth'))
+    holdTree(dir, null)
+  })
+
+  test('the proposals book moves with the rest, to Root, and the keeper reads it there (protocol 2.144.0)', () => {
+    const dir = project('moving-proposals')
+    const flat = join(dir, '.kehikot', 'slides')
+    mkdirSync(join(flat, 'proposals'), { recursive: true })
+    writeFileSync(join(flat, 'top.md'), deck('Top', 'auth'))
+    const book = { proposals: [{ id: 'p-1' }] }
+    writeFileSync(join(flat, 'proposals', 'all.json'), JSON.stringify(book))
+    onTree(dir, SPACES)
+    holdTree(dir, at)
+    expect(listDecks(dir).ok).toBe(true)
+    expect(JSON.parse(readFileSync(join(folder(dir), 'proposals', 'all.json'), 'utf8'))).toEqual(book)
+    /* The odd entry is kept, and nothing is read from the flat book any more. */
+    expect(SITE.keeper.read(dir).odd).toHaveLength(1)
+    rmSync(join(flat, 'proposals', 'all.json'))
+    expect(SITE.keeper.read(dir).odd).toHaveLength(1)
     holdTree(dir, null)
   })
 
