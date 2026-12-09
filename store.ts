@@ -375,7 +375,7 @@ export function deleteDeck(project: string | null | undefined, slug: string): Re
   if (!removed.ok) return removed
   const trail = loadHistory(project)
   if (trail.ok && trail.value.entries.some((one) => one.slug === slug)) {
-    saveHistory(trail.value.file, trail.value.entries.filter((one) => one.slug !== slug))
+    saveHistory(trail.value, trail.value.entries.filter((one) => one.slug !== slug))
   }
   return { ok: true, value: null }
 }
@@ -576,12 +576,24 @@ export function citations(project: string | null | undefined, slug: string, docu
  * The undo trail
  * ------------------------------------------------------------------ */
 
-/** One entry as kept: `before` is the deck's text before the write, null when the write created it. */
+/**
+ * One entry as kept. The deck's text before the write is not in the entry: it is a file of its own under
+ * `history/`, named by the hash of the text (`kept`), written once however many entries name it. So a write rewrites
+ * a small list of entries instead of a list carrying up to {@link HISTORY_PER_DECK} whole decks, and two entries with
+ * the same text before them share one file. No `kept` means the write created the deck.
+ */
 export interface Kept extends HistoryEntry {
-  before: string | null
+  kept?: string
+  /** How the text before was kept until 1.15.1: inline. Still read, and moved out to its file the next time the trail is written. */
+  before?: string | null
   /** On the tree: the space that kept the deck, so undoing its removal puts it back there. */
   space?: string[]
 }
+
+/** The folder beside the trail holding the texts it can put back. */
+export const BEFORES_DIR = 'history'
+
+const HASH = /^[0-9a-f]{32}$/
 
 export interface Recorded {
   agent: string
@@ -592,6 +604,9 @@ export interface Recorded {
  * Write a deck and remember what it was, so a person can undo it. Every write
  * an agent makes goes through here. `text` null removes the deck; a deck that
  * does not exist yet is created, on the tree in `space` (Root when null).
+ *
+ * A write that changes nothing (the same text again, or removing a deck that is not there) writes nothing and
+ * records nothing: there is nothing to undo. Its `id` is then the deck's latest entry, or '' when it has none.
  */
 export function recordedWrite(
   project: string | null | undefined,
@@ -608,13 +623,21 @@ export function recordedWrite(
   const file = deckFile(project, slug, text !== null, kept)
   if (!file.ok) return file
   const previous = existsSync(file.value) ? readFileSync(file.value, 'utf8') : null
+  const version = text === null ? null : versionOf(text)
+  if (previous === text) return { ok: true, value: { version, id: latestId(project, slug) } }
   if (text === null) {
     if (previous !== null) rmSync(file.value)
   } else {
     put(file.value, text)
   }
   const id = record(project, slug, previous, by, kept)
-  return { ok: true, value: { version: text === null ? null : versionOf(text), id } }
+  return { ok: true, value: { version, id } }
+}
+
+/** The id of a deck's newest entry, or ''. */
+function latestId(project: string | null | undefined, slug: string): string {
+  const trail = loadHistory(project)
+  return trail.ok ? (trail.value.entries.findLast((one) => one.slug === slug)?.id ?? '') : ''
 }
 
 /**
@@ -644,7 +667,7 @@ export function record(
   const entries = [...trail.value.entries, entry]
   const mine = entries.filter((one) => one.slug === slug)
   const drop = new Set(mine.slice(0, Math.max(0, mine.length - HISTORY_PER_DECK)).map((one) => one.id))
-  saveHistory(trail.value.file, entries.filter((one) => !drop.has(one.id)))
+  saveHistory(trail.value, entries.filter((one) => !drop.has(one.id)))
   return id
 }
 
@@ -675,28 +698,70 @@ export function undo(project: string | null | undefined, slug: string, id: strin
   if (!trail.ok) return trail
   const entry = trail.value.entries.find((one) => one.id === id && one.slug === slug)
   if (!entry) return { ok: false, status: 404, error: `There is no entry "${String(id).slice(0, 40)}" in the history of "${slug}".` }
-  const written = recordedWrite(project, slug, entry.before, { agent: 'person', summary: `undo: ${entry.summary}` }, entry.space ?? null)
+  const before = beforeOf(trail.value, entry)
+  if (!before.ok) return before
+  const written = recordedWrite(project, slug, before.value, { agent: 'person', summary: `undo: ${entry.summary}` }, entry.space ?? null)
   return written.ok ? { ok: true, value: { version: written.value.version } } : written
 }
 
-function loadHistory(project: string | null | undefined, make = false): Result<{ file: string; entries: Kept[] }> {
+/** Where the trail is: its file and the folder of texts beside it. */
+interface Trail {
+  file: string
+  befores: string
+}
+
+function loadHistory(project: string | null | undefined, make = false): Result<Trail & { entries: Kept[] }> {
   const dir = slidesDir(project, make)
   if (!dir.ok) return dir
   const file = join(dir.value.dir, HISTORY_FILE)
-  if (!existsSync(file)) return { ok: true, value: { file, entries: [] } }
+  const befores = join(dir.value.dir, BEFORES_DIR)
+  /* A texts folder that is a link out of the project is refused, like every other path here. */
+  const away = existsSync(befores) ? escapes(dir.value.root, befores) : null
+  if (away) return { ok: false, error: away }
+  if (!existsSync(file)) return { ok: true, value: { file, befores, entries: [] } }
   const escaped = escapes(dir.value.root, file)
   if (escaped) return { ok: false, error: escaped }
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as { entries?: unknown }
     const entries = Array.isArray(parsed.entries) ? (parsed.entries as Kept[]) : []
-    return { ok: true, value: { file, entries } }
+    return { ok: true, value: { file, befores, entries } }
   } catch {
     return { ok: false, error: `${file} is not readable JSON. Nothing was changed; fix or remove the file.` }
   }
 }
 
-function saveHistory(file: string, entries: Kept[]): void {
-  put(file, `${JSON.stringify({ entries }, null, 1)}\n`)
+/** The text an entry can put back, or null when the write it records created the deck. */
+function beforeOf(trail: Trail, entry: Kept): Result<string | null> {
+  if (typeof entry.kept !== 'string') return { ok: true, value: typeof entry.before === 'string' ? entry.before : null }
+  const file = join(trail.befores, `${entry.kept}.md`)
+  if (!HASH.test(entry.kept) || !existsSync(file)) {
+    return { ok: false, error: `The text before "${entry.summary}" is no longer kept, so it cannot be put back. Nothing was changed.` }
+  }
+  return { ok: true, value: readFileSync(file, 'utf8') }
+}
+
+/**
+ * Write the trail: each text before goes to its own file (written once: the same text is the same name), the list
+ * names them, and a file no entry names any more is removed. An unchanged list is not written (`put`).
+ */
+function saveHistory(trail: Trail, entries: Kept[]): void {
+  const stored = entries.map(({ before, ...rest }): Kept => {
+    if (typeof before !== 'string') return rest
+    const kept = createHash('sha256').update(before).digest('hex').slice(0, 32)
+    const file = join(trail.befores, `${kept}.md`)
+    if (!existsSync(file)) {
+      mkdirSync(trail.befores, { recursive: true })
+      put(file, before)
+    }
+    return { ...rest, kept }
+  })
+  put(trail.file, `${JSON.stringify({ entries: stored }, null, 1)}\n`)
+  if (!existsSync(trail.befores)) return
+  const named = new Set(stored.map((one) => one.kept))
+  for (const name of readdirSync(trail.befores)) {
+    const hash = name.endsWith('.md') ? name.slice(0, -3) : ''
+    if (HASH.test(hash) && !named.has(hash)) rmSync(join(trail.befores, name), { force: true })
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -705,8 +770,12 @@ function saveHistory(file: string, entries: Kept[]): void {
 
 const missing = (slug: string): Failure => ({ ok: false, status: 404, error: `There is no deck "${slug}" in this project.` })
 
-/** Written to a temporary file and renamed, so a crash never leaves half a file. */
+/**
+ * Written to a temporary file and renamed, so a crash never leaves half a file. A file that already holds exactly
+ * this text is not written at all: no change, no write (a work machine's antivirus scans every file that changes).
+ */
 function put(file: string, text: string): void {
+  if (existsSync(file) && readFileSync(file, 'utf8') === text) return
   const temporary = `${file}.${process.pid}.tmp`
   writeFileSync(temporary, text)
   renameSync(temporary, file)
