@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 
 import { Screen } from '../src/app.tsx'
-import { deckAt, homeOf, migrated, olderKey } from '../src/lib/places.ts'
+import { byPlace, deckAt, homeOf, migrated, olderKey, sectionOf, type Place } from '../src/lib/places.ts'
+import { headerOf } from '../src/header.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { FakeEditor, fakeDecks, host, openDeck, pause, press } from './fakes.tsx'
 
@@ -23,7 +24,7 @@ describe('a place', () => {
     expect(olderKey(said('a', 'p'))).toBe(olderKey({ epic: 'a', parts: ['p'] }))
     expect(olderKey({ epic: 'a', parts: ['q', 'p'] })).toBe(olderKey({ epic: 'a', parts: ['p', 'q'] }))
     expect(olderKey({ epic: 'a', parts: ['p', 'q'] })).toBe(olderKey({ epic: 'a', parts: [], space: { path: [{ id: 'a' }], picked: ['q', 'p'] } }))
-    expect(olderKey({ epic: null, parts: [] })).toBe('project')
+    expect(olderKey({ epic: null, parts: [] })).toBeNull()
     expect(olderKey(said('a', 'b', 'c'))).not.toBe(olderKey(said('a', 'b')))
   })
 
@@ -33,7 +34,7 @@ describe('a place', () => {
     expect(deckAt(list, at('a'), {}, NEW)).toBe('x')
     expect(deckAt(list, at('a', 'p'), {}, NEW)).toBe('x')
     expect(deckAt(list, at('a', 'p', 'q'), {}, NEW)).toBeNull()
-    expect(deckAt(list, at('a', 'p', 'q'), { [olderKey(at('a', 'p', 'q'))]: 'y' }, NEW)).toBe('y')
+    expect(deckAt(list, at('a', 'p', 'q'), { [olderKey(at('a', 'p', 'q'))!]: 'y' }, NEW)).toBe('y')
     expect(deckAt(list, at('c'), {}, NEW)).toBeNull()
     expect(homeOf(at('a', 'p')).tags).toEqual(['p', 'a'])
   })
@@ -50,14 +51,14 @@ describe('a space that moves in the tree', () => {
 
   test('keeps its deck under its own id when it moves to another parent or to the top', () => {
     const before = at('a', 'a', 'p', 'q')
-    const kept = { [olderKey(before)]: 'z' }
+    const kept = { [olderKey(before)!]: 'z' }
     expect(olderKey(before)).toBe('q')
     expect(deckAt(list, at('b', 'b', 'q'), kept, NEW)).toBe('z')
     expect(deckAt(list, at('q', 'q'), kept, NEW)).toBe('z')
   })
 
   test('a moved top-level space keeps its deck', () => {
-    const kept = { [olderKey(at('a', 'a'))]: 'z' }
+    const kept = { [olderKey(at('a', 'a'))!]: 'z' }
     expect(deckAt(list, at('b', 'b', 'a'), kept, NEW)).toBe('z')
     expect(homeOf(at('b', 'b', 'a', 'c')).tags).toEqual(['c', 'a'])
   })
@@ -173,5 +174,36 @@ describe('switching places', () => {
     await waitFor(() => expect(openDeck()).toBe('Another talk'))
     await pause(10)
     expect(press('history')).toBeTruthy()
+  })
+})
+
+describe('a place on the tree of spaces', () => {
+  /* Decks as the server lists a space on the tree: each with the space that keeps it, in the tree's order. */
+  const kept = (slug: string, ...steps: [string, string][]) => ({ slug, title: slug, epic: null, slides: 1, updated: 0, space: steps.map(([id, name]) => ({ id, name })) })
+  const AUTH: [string, string] = ['auth', 'Auth']
+  const LOGIN: [string, string] = ['login', 'Login']
+  const FORM: [string, string] = ['form', 'Form']
+  const list = [kept('root-talk'), kept('auth-talk', AUTH), kept('login-talk', AUTH, LOGIN), kept('form-talk', AUTH, LOGIN, FORM)]
+  const place = (...ids: string[]): Place => ({ epic: ids[0] ?? null, parts: [], space: ids.length ? { path: ids.map((id) => ({ id })) } : null })
+
+  for (const [ids, own, sections] of [
+    [[], 'root-talk', [null, 'Auth', 'Auth › Login', 'Auth › Login › Form']],
+    [['auth'], 'auth-talk', [null, 'Login', 'Login › Form']],
+    [['auth', 'login', 'form'], 'form-talk', [null]],
+  ] as [string[], string, (string | null)[]][]) {
+    test(`a space shows its own deck, and offers each sub-space's under its heading: ${ids.join('/') || 'Root'}`, () => {
+      const here = list.filter((one) => one.space.slice(0, ids.length).map((step) => step.id).join('/') === ids.join('/'))
+      expect(deckAt(here, place(...ids), {}, NEW)).toBe(own)
+      const ordered = byPlace(here, place(...ids))
+      expect(ordered[0]!.slug).toBe(own)
+      expect(ordered.map((one) => sectionOf(one, place(...ids)))).toEqual(sections)
+      const decks = headerOf({ decks: ordered.map((one) => ({ slug: one.slug, title: one.title, section: sectionOf(one, place(...ids)) })), open: own, work: null })
+      const options = (decks.find((item) => item.id === 'deck') as { options: { group?: string }[] }).options
+      expect(options.map((one) => one.group ?? null)).toEqual(sections)
+    })
+  }
+
+  test('a space with no deck of its own shows none, and still offers its sub-spaces’', () => {
+    expect(deckAt([kept('login-talk', AUTH, LOGIN)], place('auth'), {}, NEW)).toBeNull()
   })
 })

@@ -121,6 +121,11 @@ export interface DeckSummary {
   epic: string | null
   slides: number
   updated: number
+  /**
+   * The space whose folder keeps the deck, root first, with names (`[]`: Root), once the project is on the tree of
+   * spaces. Absent before that, when a deck belongs where its `epic` tag says.
+   */
+  space?: { id: string; name: string }[]
 }
 
 /** A deck as stored. `version` is opaque: send it back as `base` when saving. */

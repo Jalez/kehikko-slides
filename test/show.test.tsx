@@ -338,6 +338,14 @@ describe('a passage naming the deck’s file', () => {
     expect(deckPath(`${PROJECT}/`, 'defence')).toBe(FILE)
   })
 
+  test('on the tree of spaces, the deck’s file in whichever space keeps it, at any depth, Root included', async () => {
+    for (const at of ['.kehikot/modules/slides', '.kehikot/spaces/auth/modules/slides', '.kehikot/spaces/auth/spaces/login/spaces/form/modules/slides']) {
+      expect(slidePointed(pointing({ path: `${PROJECT}/${at}/defence.md`, page: 2 }), PROJECT, 'defence', DECK)).toBe(1)
+    }
+    expect(slidePointed(pointing({ path: `${PROJECT}/.kehikot/spaces/auth/modules/notes/defence.md`, page: 2 }), PROJECT, 'defence', DECK)).toBeNull()
+    expect(slidePointed(pointing({ path: `${PROJECT}/.kehikot/modules/slides/other.md`, page: 2 }), PROJECT, 'defence', DECK)).toBeNull()
+  })
+
   test('a page is the slide’s number, counting from 1', async () => {
     expect(slidePointed(pointing({ page: 1 }), PROJECT, 'defence', DECK)).toBe(0)
     expect(slidePointed(pointing({ page: 3 }), PROJECT, 'defence', DECK)).toBe(2)

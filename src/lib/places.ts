@@ -40,18 +40,18 @@ const withPicked = (name: string, picked: readonly string[]) => (picked.length ?
 
 /**
  * The key a place's deck was kept under before instance keys: the space's own id, with the children
- * picked out; the project's own place, `project`. Still read, never written.
+ * picked out. Still read, never written. Root (`[]`) has only its instance key: null.
  */
-export function olderKey(place: Place): string {
+export function olderKey(place: Place): string | null {
   const { ids, picked } = spaceOf(place)
-  if (!ids.length) return 'project'
+  if (!ids.length) return null
   return withPicked(ids[ids.length - 1]!, picked)
 }
 
-/** The key a place was kept under before: the whole path of ids. Still read, never written. */
-export function pathKey(place: Place): string {
+/** The key a place was kept under before: the whole path of ids. Still read, never written; null for Root. */
+export function pathKey(place: Place): string | null {
   const { ids, picked } = spaceOf(place)
-  return ids.length ? withPicked(ids.join('.'), picked) : 'project'
+  return ids.length ? withPicked(ids.join('.'), picked) : null
 }
 
 /** The own id a path-spelled key ends in, and the picked part of it, or null for one not of that spelling. */
@@ -80,12 +80,12 @@ export function migrated(kept: Kept, place: Place, key: string): Kept {
   if (kept[key]) return kept
   const older = olderKey(place)
   const exact = pathKey(place)
-  const old = (kept[older] ? older : null) ?? (kept[exact] ? exact : null) ?? oldKeys(kept, place)[0]
+  const old = (older && kept[older] ? older : null) ?? (exact && kept[exact] ? exact : null) ?? oldKeys(kept, place)[0]
   return old ? { ...kept, [key]: kept[old]! } : kept
 }
 
 /**
- * Whose decks a place shows, the same at every depth and decided from the tree, not from how deep a
+ * Whose decks a place shows before the project is on the tree of spaces, the same at every depth and decided from the tree, not from how deep a
  * space sits: a space's decks are tagged with its own id (`own`, what a deck made here is tagged with),
  * and the space and its direct sub-spaces share them. So a place shows the decks tagged with its own id
  * and with its parent's. A space that moves shares with whatever its parent is now; its children follow
@@ -107,14 +107,44 @@ export function isKept(value: unknown): value is Kept {
 }
 
 const byTitle = (a: DeckSummary, b: DeckSummary) => a.title.localeCompare(b.title)
+const spaceKey = (deck: DeckSummary) => (deck.space ?? []).map((step) => step.id).join('/')
+
+/**
+ * Whether a deck is one of this place's own. On the tree of spaces, the decks kept in this space's folder, at any
+ * depth, Root (`[]`) included; before it, the decks tagged with the place's own id or its parent's (`homeOf`).
+ */
+export function ownDeck(deck: DeckSummary, place: Place): boolean {
+  if (deck.space) return spaceKey(deck) === spaceOf(place).ids.join('/')
+  return deck.epic != null && homeOf(place).tags.includes(deck.epic)
+}
+
+/**
+ * The decks in the order a place offers them: its own first, by title; then the rest. On the tree the rest are each
+ * sub-space's, in the tree's order as the server listed them, by title within a space; before it, by title.
+ */
+export function byPlace(list: readonly DeckSummary[], place: Place): DeckSummary[] {
+  const first = new Map<string, number>()
+  list.forEach((one, at) => first.has(spaceKey(one)) || first.set(spaceKey(one), at))
+  const order = (a: DeckSummary, b: DeckSummary) => first.get(spaceKey(a))! - first.get(spaceKey(b))! || byTitle(a, b)
+  return [...list.filter((one) => ownDeck(one, place)).sort(byTitle), ...list.filter((one) => !ownDeck(one, place)).sort(order)]
+}
+
+/**
+ * The heading a deck is offered under at a place: the path from the place down to the sub-space that keeps it, in
+ * names (`Login › Form`); null for the place's own decks and before the tree.
+ */
+export function sectionOf(deck: DeckSummary, place: Place): string | null {
+  if (!deck.space || ownDeck(deck, place)) return null
+  const below = deck.space.slice(spaceOf(place).ids.length)
+  return below.length ? below.map((step) => step.name || step.id).join(' › ') : null
+}
 
 /**
  * The deck to show at a place, or null: the empty place. The one this place kept, while it still
- * exists; else, the first of the decks it shares (its own and its parent's); else none.
+ * exists; else, the first of its own decks; else none.
  */
 export function deckAt(list: readonly DeckSummary[], place: Place, kept: Kept, key: string): string | null {
   const own = migrated(kept, place, key)[key]
   if (own && list.some((one) => one.slug === own)) return own
-  const { tags } = homeOf(place)
-  return [...list].filter((one) => one.epic != null && tags.includes(one.epic)).sort(byTitle)[0]?.slug ?? null
+  return [...list].filter((one) => ownDeck(one, place)).sort(byTitle)[0]?.slug ?? null
 }

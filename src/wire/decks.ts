@@ -34,11 +34,13 @@ import type {
 export type SaveResult = { ok: true; version: Version } | { ok: false; conflict: { version: Version; text: string } }
 
 export interface Decks {
-  list(project: string): Promise<DeckSummary[]>
+  /** `space`: the ids of the space the person is in, root first; on the tree of spaces, its decks and its sub-spaces'. */
+  list(project: string, space?: readonly string[]): Promise<DeckSummary[]>
   read(project: string, slug: string): Promise<{ text: string; version: Version }>
   /** `base` omitted overwrites whatever is there. */
   save(project: string, slug: string, text: string, base?: Version): Promise<SaveResult>
-  create(project: string, title: string, epic?: string | null): Promise<string>
+  /** `space`: where the deck is kept on the tree of spaces (the ids of the space the person is in; `[]` Root). */
+  create(project: string, title: string, epic?: string | null, space?: readonly string[]): Promise<string>
   retitle(project: string, slug: string, title: string): Promise<void>
   remove(project: string, slug: string): Promise<void>
   history(project: string, slug: string): Promise<HistoryEntry[]>
@@ -92,8 +94,8 @@ const get = async <T>(path: string, query: Record<string, string>) => answered(a
 const send = async <T>(method: string, path: string, body: unknown) => answered(await ask<T>(path, { method, body }))
 
 export const decks: Decks = {
-  async list(project) {
-    return (await get<ListDecksReply>('./api/decks', { project })).decks
+  async list(project, space = []) {
+    return (await get<ListDecksReply>('./api/decks', { project, space: space.join('/') })).decks
   },
   async read(project, slug) {
     const reply = await get<ReadDeckReply>('./api/deck', { project, slug })
@@ -113,8 +115,8 @@ export const decks: Decks = {
     }
     return { ok: true, version: answered(saved).version }
   },
-  async create(project, title, epic) {
-    const payload = epic ? { project, title, epic } : { project, title }
+  async create(project, title, epic, space = []) {
+    const payload = epic ? { project, title, epic, space } : { project, title, space }
     return (await send<CreateDeckReply>('POST', './api/decks', payload)).slug
   },
   async retitle(project, slug, title) {
