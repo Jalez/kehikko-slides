@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -184,6 +184,63 @@ describe('the undo trail', () => {
     expect(entries[0]?.summary).toBe('edit 54')
     expect(entries[49]?.summary).toBe('edit 5')
     expect(must(history(dir, 'two')).length).toBe(1)
+  })
+})
+
+describe('no change, no write', () => {
+  const slides = (dir: string) => join(dir, '.kehikot', 'slides')
+  const stamp = (file: string) => statSync(file).mtimeMs
+  /** Every file under a folder, with its modification time, so a test sees any write at all. */
+  const stamps = (dir: string): Record<string, number> => {
+    const out: Record<string, number> = {}
+    for (const name of readdirSync(dir, { recursive: true }) as string[]) out[name] = stamp(join(dir, name))
+    return out
+  }
+  const old = new Date('2020-01-01T00:00:00Z')
+  const age = (dir: string) => {
+    for (const name of readdirSync(dir, { recursive: true }) as string[]) utimesSync(join(dir, name), old, old)
+  }
+
+  test('the same text again writes nothing and records nothing, from an agent or from a person', () => {
+    const dir = project('same-again')
+    must(createDeck(dir, 'Same'))
+    const { id } = must(recordedWrite(dir, 'same', '# one\n', { agent: 'a', summary: 'first' }))
+    age(slides(dir))
+    const before = stamps(slides(dir))
+
+    expect(must(recordedWrite(dir, 'same', '# one\n', { agent: 'a', summary: 'again' })).id).toBe(id)
+    must(writeDeck(dir, 'same', '# one\n'))
+
+    expect(stamps(slides(dir))).toEqual(before)
+    expect(must(history(dir, 'same')).map((one) => one.summary)).toEqual(['first'])
+  })
+
+  test('the trail holds names, not decks; each text before is one file, and only the kept ones stay', () => {
+    const dir = project('no-copies')
+    must(createDeck(dir, 'Big'))
+    const long = (i: number) => `# ${i}\n\n${'a sentence of the deck. '.repeat(400)}\n`
+    for (let i = 0; i < 55; i++) must(recordedWrite(dir, 'big', long(i), { agent: 'a', summary: `edit ${i}` }))
+    const trail = readFileSync(join(slides(dir), 'history.json'), 'utf8')
+    expect(trail).not.toContain('a sentence of the deck')
+    expect(trail.length).toBeLessThan(50 * 400)
+    expect(readdirSync(join(slides(dir), 'history')).length).toBe(50)
+
+    const newest = must(history(dir, 'big'))[0]!
+    must(undo(dir, 'big', newest.id))
+    expect(must(readDeck(dir, 'big')).text).toBe(long(53))
+  })
+
+  test('a trail kept the old way, with the texts inline, still undoes, and its texts move out on the next write', () => {
+    const dir = project('old-trail')
+    must(createDeck(dir, 'Old'))
+    writeFileSync(join(slides(dir), 'old.md'), '# now\n')
+    writeFileSync(join(slides(dir), 'history.json'), JSON.stringify({
+      entries: [{ id: 'aaaa1111', slug: 'old', at: '2025-01-01T00:00:00Z', agent: 'a', summary: 'rewrote', before: '# then\n' }],
+    }))
+    must(recordedWrite(dir, 'old', '# later\n', { agent: 'a', summary: 'later' }))
+    expect(readFileSync(join(slides(dir), 'history.json'), 'utf8')).not.toContain('# then')
+    must(undo(dir, 'old', 'aaaa1111'))
+    expect(must(readDeck(dir, 'old')).text).toBe('# then\n')
   })
 })
 
