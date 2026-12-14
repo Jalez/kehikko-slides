@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { DOOR_PROJECT_SAYS } from 'kehikot-module-protocol'
+
 import type { DeckChange, PointerState, PresentState } from '../deck/api.ts'
 import { TICKET, deckStreams as stream } from '../doors.ts'
 import { POINTER, SETTLE_MS, followPointer, followTalk, moveTalk, pointAt, poke, watchDecks } from '../live.ts'
@@ -103,7 +105,7 @@ describe('a former path is followed, and nothing is written under a stale one', 
   test('with no host answering, the tools and the page’s doors refuse and nothing is written', async () => {
     const dir = project()
     noHost()
-    expect(await make(dir)).toEqual({ text: `${dir} is not a project open in Kehikot.`, error: true })
+    expect(await make(dir)).toEqual({ text: DOOR_PROJECT_SAYS.noHost(dir), error: true })
     expect((await tool('list_decks', { project: dir })).error).toBe(true)
     expect((await tool('show_slide', { project: dir, deck: 'd', index: 0 })).error).toBe(true)
     for (const [method, path, body] of [['POST', '/api/decks', { project: dir, title: 'Deck' }], ['PUT', '/api/deck', { project: dir, slug: 'd', text: 'x' }]] as const) {
