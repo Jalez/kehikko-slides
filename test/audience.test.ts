@@ -59,7 +59,7 @@ function project(): string {
  * What the doors work out of a request before they hand it on. The headers a browser writes (`Origin`, `Sec-Fetch-*`) are
  * ones the test DOM's `Request` drops, so they are given here as the record the doors read them from.
  */
-const infoOf = (request: Request, headers: Record<string, string>): BeforeInfo => ({ asker: asker(headers), url: new URL(request.url), ticket: null })
+const infoOf = (request: Request, headers: Record<string, string>): BeforeInfo => ({ asker: asker(headers), url: new URL(request.url), ticket: null, secret: true, session: true })
 
 /** Ask the door as a browser would: from an address typed (`Sec-Fetch-Site: none`), or as given. */
 async function ask(path: string, init: RequestInit & { sent?: Record<string, string> } = {}) {
